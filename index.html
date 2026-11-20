@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#11161a">
+<title>Balance Board Rim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one-screen phone tool. Status bar on top, the board drawn as a big 8-sector disc, last-touch readout and log below. */
+:root {
+  --bg: #f2f4f1;        /* plywood-pale ground */
+  --panel: #ffffff;
+  --fg: #182024;
+  --muted: #5c6a70;
+  --line: #d3d9d6;
+  --sector: #e4e9e5;    /* idle wedge */
+  --sector-edge: #b9c3bf;
+  --copper: #b8693a;    /* copper tape rim */
+  --touch: #e0362b;     /* sector touching */
+  --ok: #2c8c57;
+  --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
+    --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
+  --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: calc(12px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-bottom, 0px));
+}
+.wrap { max-width: 460px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font: 700 1.6rem/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+.pill { font: 500 .8rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill.on { color: var(--ok); border-color: var(--ok); }
+.pill.on::before { background: var(--ok); }
+.pill.busy::before { animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+button { font: 600 1rem var(--font-body); border-radius: 12px; padding: 14px 18px; border: 0; cursor: pointer;
+  background: var(--fg); color: var(--bg); width: 100%; }
+button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); width: auto; padding: 8px 12px; font-size: .9rem; }
+button:focus-visible { outline: 3px solid var(--copper); outline-offset: 2px; }
+.board { position: relative; }
+svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
+.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 2; transition: fill .12s; cursor: pointer; }
+.wedge.touch { fill: var(--touch); }
+.label { font: 700 28px var(--font-display); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.label.touch { fill: #fff; }
+.count { font: 400 15px var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.count.touch { fill: #fff; }
+.rim { fill: none; stroke: var(--copper); stroke-width: 10; }
+.hub { fill: var(--panel); stroke: var(--sector-edge); stroke-width: 2; }
+.front { font: 600 13px var(--font-body); letter-spacing: .12em; fill: var(--muted); text-anchor: middle; }
+.readout { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 4px; }
+.readout .big { font: 700 2.4rem/1 var(--font-display); text-transform: uppercase; }
+.readout .big.alert { color: var(--touch); }
+.muted { color: var(--muted); font-size: .9rem; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.log { font: 400 .8rem/1.6 var(--font-mono); color: var(--muted); max-height: 9.6em; overflow-y: auto; margin: 0; padding: 0; list-style: none;
+  font-variant-numeric: tabular-nums; }
+.log li { min-width: 0; overflow-wrap: anywhere; }
+.err { color: var(--touch); font-size: .9rem; }
+@media (prefers-reduced-motion: reduce) { .wedge { transition: none; } .pill.busy::before { animation: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Balance Board</h1>
+    <span id="status" class="pill">Not connected</span>
+  </header>
+
+  <button id="connect" type="button">Connect to BalanceBoard</button>
+  <p id="error" class="err" hidden></p>
+
+  <div class="board">
+    <svg id="disc" viewBox="-220 -230 440 450" role="img" aria-label="Board seen from above, 8 rim sectors, S1 at the front"></svg>
+  </div>
+
+  <section class="readout" aria-live="polite">
+    <span class="muted">Last rim touch</span>
+    <span id="last" class="big">None yet</span>
+    <span id="lastTime" class="muted">Tap a sector to try the alert without the board.</span>
+  </section>
+
+  <div class="row">
+    <span class="muted" id="raw">State: S:00000000</span>
+    <span class="row" style="gap:8px">
+      <button id="mirror" class="secondary" type="button">Flip direction</button>
+      <button id="reset" class="secondary" type="button">Reset counts</button>
+    </span>
+  </div>
+
+  <ul id="log" class="log"></ul>
+</div>
+
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";  // board -> phone (notify)
+const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";  // phone -> board (write)
+
+const svgNS = "http://www.w3.org/2000/svg";
+const disc = document.getElementById("disc");
+const statusEl = document.getElementById("status");
+const errorEl = document.getElementById("error");
+const lastEl = document.getElementById("last");
+const lastTimeEl = document.getElementById("lastTime");
+const rawEl = document.getElementById("raw");
+const logEl = document.getElementById("log");
+
+let mirrored = false;
+try { mirrored = localStorage.getItem("mirrored") === "1"; } catch (e) {}
+let touching = [0,0,0,0,0,0,0,0];
+let counts = [0,0,0,0,0,0,0,0];
+let device = null, rxChar = null, audio = null, startTime = Date.now();
+
+// ---------- drawing ----------
+const R_OUT = 200, R_IN = 62;
+function polar(r, deg) { const a = (deg - 90) * Math.PI / 180; return [r * Math.cos(a), r * Math.sin(a)]; }
+function wedgePath(i) {
+  // sector i (0 = S1) centred at the front (top); clockwise unless mirrored
+  const dir = mirrored ? -1 : 1, c = dir * i * 45, a0 = c - 22.5, a1 = c + 22.5;
+  const [x0, y0] = polar(R_OUT, a0), [x1, y1] = polar(R_OUT, a1), [x2, y2] = polar(R_IN, a1), [x3, y3] = polar(R_IN, a0);
+  return `M${x0},${y0} A${R_OUT},${R_OUT} 0 0 1 ${x1},${y1} L${x2},${y2} A${R_IN},${R_IN} 0 0 0 ${x3},${y3} Z`;
+}
+function el(name, attrs, parent) { const e = document.createElementNS(svgNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
+const wedges = [], labels = [], countEls = [];
+function draw() {
+  disc.innerHTML = "";
+  el("text", { x: 0, y: -216, class: "front" }, disc).textContent = "▲ FRONT";
+  for (let i = 0; i < 8; i++) {
+    const w = el("path", { d: wedgePath(i), class: "wedge" }, disc);
+    w.addEventListener("click", () => onTouch(i + 1, true));
+    wedges[i] = w;
+    const c = (mirrored ? -1 : 1) * i * 45;
+    const [lx, ly] = polar(150, c), [cx, cy] = polar(108, c);
+    labels[i] = el("text", { x: lx, y: ly, class: "label" }, disc); labels[i].textContent = "S" + (i + 1);
+    countEls[i] = el("text", { x: cx, y: cy, class: "count" }, disc);
+  }
+  el("circle", { cx: 0, cy: 0, r: R_OUT + 5, class: "rim" }, disc);
+  el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, disc);
+  render();
+}
+function render() {
+  for (let i = 0; i < 8; i++) {
+    const t = !!touching[i];
+    wedges[i].classList.toggle("touch", t);
+    labels[i].classList.toggle("touch", t);
+    countEls[i].classList.toggle("touch", t);
+    countEls[i].textContent = counts[i] ? "×" + counts[i] : "";
+  }
+  rawEl.textContent = "State: S:" + touching.join("");
+}
+
+// ---------- feedback ----------
+function beep() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "square"; o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, audio.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.25);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.26);
+  } catch (e) {}
+}
+function onTouch(n, simulated) {
+  counts[n - 1]++;
+  if (simulated) { touching[n - 1] = 1; render(); setTimeout(() => { touching[n - 1] = 0; render(); }, 400); }
+  try { navigator.vibrate && navigator.vibrate([180, 60, 180]); } catch (e) {}
+  beep();
+  lastEl.textContent = "Sector S" + n; lastEl.classList.add("alert");
+  setTimeout(() => lastEl.classList.remove("alert"), 1200);
+  const secs = ((Date.now() - startTime) / 1000).toFixed(1);
+  lastTimeEl.textContent = (simulated ? "Test tap" : "Rim touched the floor") + " at " + new Date().toLocaleTimeString();
+  addLog((simulated ? "test  " : "touch ") + "S" + n + "  +" + secs + " s");
+  render();
+}
+function addLog(text) {
+  const li = document.createElement("li"); li.textContent = text;
+  logEl.prepend(li); while (logEl.children.length > 40) logEl.lastChild.remove();
+}
+
+// ---------- Bluetooth ----------
+function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = "pill " + (cls || ""); }
+function showError(msg) { errorEl.textContent = msg; errorEl.hidden = !msg; }
+function handleMessage(msg) {
+  msg = msg.trim();
+  if (msg.startsWith("S:") && msg.length >= 10) {
+    touching = msg.slice(2, 10).split("").map(c => c === "1" ? 1 : 0);
+    render();
+  } else if (msg.startsWith("T:")) {
+    const n = parseInt(msg.slice(2), 10);
+    if (n >= 1 && n <= 8) onTouch(n, false);
+  }
+}
+async function connect() {
+  showError("");
+  if (!navigator.bluetooth) {
+    showError("This browser can't use Bluetooth. Open this page in Chrome on Android, with Bluetooth and Location turned on.");
+    return;
+  }
+  beep();  // unlocks sound on the first tap
+  try {
+    setStatus("Searching…", "busy");
+    device = await navigator.bluetooth.requestDevice({ filters: [{ name: "BalanceBoard" }], optionalServices: [SERVICE] });
+    device.addEventListener("gattserverdisconnected", onDisconnected);
+    setStatus("Connecting…", "busy");
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(TX);
+    rxChar = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", e => handleMessage(new TextDecoder().decode(e.target.value)));
+    await tx.startNotifications();
+    await rxChar.writeValue(new TextEncoder().encode("?"));
+    startTime = Date.now();
+    setStatus("Connected", "on");
+    document.getElementById("connect").textContent = "Connected to " + (device.name || "BalanceBoard");
+    addLog("connected");
+  } catch (e) {
+    setStatus("Not connected");
+    if (e && e.name !== "NotFoundError") showError("Connection failed: " + (e.message || e) + ". Check the board is powered and the LED blinks blue, then try again.");
+  }
+}
+function onDisconnected() {
+  setStatus("Disconnected");
+  document.getElementById("connect").textContent = "Reconnect";
+  touching = [0,0,0,0,0,0,0,0]; render();
+  addLog("disconnected");
+}
+
+document.getElementById("connect").addEventListener("click", () => {
+  if (device && device.gatt.connected) return;
+  if (device) { // reconnect to the same board without the picker
+    setStatus("Connecting…", "busy");
+    device.gatt.connect().then(async server => {
+      const service = await server.getPrimaryService(SERVICE);
+      const tx = await service.getCharacteristic(TX);
+      rxChar = await service.getCharacteristic(RX);
+      tx.addEventListener("characteristicvaluechanged", e => handleMessage(new TextDecoder().decode(e.target.value)));
+      await tx.startNotifications();
+      await rxChar.writeValue(new TextEncoder().encode("?"));
+      setStatus("Connected", "on"); addLog("reconnected");
+      document.getElementById("connect").textContent = "Connected to " + (device.name || "BalanceBoard");
+    }).catch(() => connect());
+  } else connect();
+});
+document.getElementById("reset").addEventListener("click", () => { counts = [0,0,0,0,0,0,0,0]; logEl.innerHTML = ""; startTime = Date.now(); render(); });
+document.getElementById("mirror").addEventListener("click", () => {
+  mirrored = !mirrored; try { localStorage.setItem("mirrored", mirrored ? "1" : "0"); } catch (e) {}
+  draw();
+});
+draw();
+</script>
+</body>
+</html>
