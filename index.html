@@ -4,22 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#11161a">
-<title>Balance Board Rim</title>
+<title>Balance Board</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap">
 <style>
-/* Layout: one-screen phone tool. Status bar on top, the board drawn as a big 8-sector disc, last-touch readout and log below. */
+/* Layout: phone tool. Header, competition panel (timer + start), then one card per connected board
+   (player name, status, 8-sector disc, result), then the log. */
 :root {
-  --bg: #f2f4f1;        /* plywood-pale ground */
-  --panel: #ffffff;
-  --fg: #182024;
-  --muted: #5c6a70;
-  --line: #d3d9d6;
-  --sector: #e4e9e5;    /* idle wedge */
-  --sector-edge: #b9c3bf;
-  --copper: #b8693a;    /* copper tape rim */
-  --touch: #e0362b;     /* sector touching */
-  --ok: #2c8c57;
+  --bg: #f2f4f1; --panel: #ffffff; --fg: #182024; --muted: #5c6a70; --line: #d3d9d6;
+  --sector: #e4e9e5; --sector-edge: #b9c3bf; --copper: #b8693a; --touch: #e0362b; --ok: #2c8c57;
+  --p1: #c4621f; --p2: #2a6fc9; --p3: #2c8c57; --p4: #8a4bc2;
   --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
   --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
@@ -29,13 +23,9 @@
   :root:not([data-theme="light"]) {
     --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
     --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
+    --p1: #e8833f; --p2: #5b9cf0; --p3: #46c27f; --p4: #b27ce6;
     color-scheme: dark;
   }
-}
-:root[data-theme="dark"] {
-  --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
-  --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
-  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -45,40 +35,60 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-block: calc(12px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-bottom, 0px));
 }
-.wrap { max-width: 460px; margin: 0 auto; display: grid; gap: 16px; }
+.wrap { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 h1 { font: 700 1.6rem/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; margin: 0; }
-.pill { font: 500 .8rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px;
-  border: 1px solid var(--line); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
-.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill { font: 500 .75rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 5px 9px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .pill.on { color: var(--ok); border-color: var(--ok); }
 .pill.on::before { background: var(--ok); }
 .pill.busy::before { animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 button { font: 600 1rem var(--font-body); border-radius: 12px; padding: 14px 18px; border: 0; cursor: pointer;
   background: var(--fg); color: var(--bg); width: 100%; }
+button:disabled { opacity: .4; cursor: default; }
 button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); width: auto; padding: 8px 12px; font-size: .9rem; }
-button:focus-visible { outline: 3px solid var(--copper); outline-offset: 2px; }
-.board { position: relative; }
-svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
-.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 2; transition: fill .12s; cursor: pointer; }
-.wedge.touch { fill: var(--touch); }
-.label { font: 700 28px var(--font-display); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-.label.touch { fill: #fff; }
-.count { font: 400 15px var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-.count.touch { fill: #fff; }
-.rim { fill: none; stroke: var(--copper); stroke-width: 10; }
-.hub { fill: var(--panel); stroke: var(--sector-edge); stroke-width: 2; }
-.front { font: 600 13px var(--font-body); letter-spacing: .12em; fill: var(--muted); text-anchor: middle; }
-.readout { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 4px; }
-.readout .big { font: 700 2.4rem/1 var(--font-display); text-transform: uppercase; }
-.readout .big.alert { color: var(--touch); }
-.muted { color: var(--muted); font-size: .9rem; }
+button.small { padding: 6px 10px; font-size: .8rem; border-radius: 9px; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--copper); outline-offset: 2px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.muted { color: var(--muted); font-size: .9rem; }
+.err { color: var(--touch); font-size: .9rem; margin: 0; }
+
+/* competition panel */
+.game { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
+.clock { font: 700 4.2rem/1 var(--font-display); text-align: center; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.clock.count { color: var(--copper); }
+.banner { text-align: center; font: 600 1.1rem var(--font-body); min-height: 1.5em; }
+.results { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.results li { display: grid; grid-template-columns: 1.6em 1fr auto; gap: 8px; align-items: baseline; }
+.results .pos { font: 700 1.2rem var(--font-display); color: var(--muted); }
+.results .t { font: 400 1rem var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* board cards */
+.boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-top: 6px solid var(--pc); border-radius: 14px; padding: 12px; display: grid; gap: 8px; }
+.card.out { border-color: var(--touch); border-top-color: var(--touch); }
+.card input { font: 700 1.3rem/1.1 var(--font-display); text-transform: uppercase; color: var(--pc); background: transparent;
+  border: 0; border-bottom: 1px dashed var(--line); padding: 2px 0; width: 100%; min-width: 0; }
+.card .id { font: 400 .75rem var(--font-mono); color: var(--muted); }
+.card .res { font: 700 1.6rem/1 var(--font-display); text-transform: uppercase; font-variant-numeric: tabular-nums; min-height: 1em; }
+.card.out .res { color: var(--touch); }
+.empty { border: 1px dashed var(--line); border-radius: 14px; padding: 18px; text-align: center; }
+svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
+.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; cursor: pointer; }
+.wedge.touch { fill: var(--touch); }
+.label { font: 700 30px var(--font-display); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.label.touch { fill: #fff; }
+.count { font: 400 18px var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.count.touch { fill: #fff; }
+.rim { fill: none; stroke: var(--pc); stroke-width: 12; }
+.hub { fill: var(--panel); stroke: var(--sector-edge); stroke-width: 3; }
+.front { font: 600 16px var(--font-body); letter-spacing: .12em; fill: var(--muted); text-anchor: middle; }
+
 .log { font: 400 .8rem/1.6 var(--font-mono); color: var(--muted); max-height: 9.6em; overflow-y: auto; margin: 0; padding: 0; list-style: none;
   font-variant-numeric: tabular-nums; }
 .log li { min-width: 0; overflow-wrap: anywhere; }
-.err { color: var(--touch); font-size: .9rem; }
 @media (prefers-reduced-motion: reduce) { .wedge { transition: none; } .pill.busy::before { animation: none; } }
 </style>
 </head>
@@ -86,30 +96,34 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 <div class="wrap">
   <header>
     <h1>Balance Board</h1>
-    <span id="status" class="pill">Not connected</span>
+    <span class="row" style="gap:8px">
+      <button id="demo" class="secondary small" type="button">Add demo board</button>
+      <button id="add" class="secondary" type="button">+ Add board</button>
+    </span>
   </header>
-
-  <button id="connect" type="button">Connect to BalanceBoard</button>
   <p id="error" class="err" hidden></p>
 
-  <div class="board">
-    <svg id="disc" viewBox="-220 -230 440 450" role="img" aria-label="Board seen from above, 8 rim sectors, S1 at the front"></svg>
-  </div>
-
-  <section class="readout" aria-live="polite">
-    <span class="muted">Last rim touch</span>
-    <span id="last" class="big">None yet</span>
-    <span id="lastTime" class="muted">Tap a sector to try the alert without the board.</span>
+  <section class="game" aria-label="Competition">
+    <div id="clock" class="clock">0.00</div>
+    <div id="banner" class="banner" aria-live="polite">Connect one board per player, then press Start.</div>
+    <ol id="results" class="results" hidden></ol>
+    <div class="row" style="flex-wrap:nowrap">
+      <button id="start" type="button" disabled>Start</button>
+      <button id="stop" class="secondary" type="button" hidden>Stop</button>
+    </div>
   </section>
 
-  <div class="row">
-    <span class="muted" id="raw">State: S:00000000</span>
-    <span class="row" style="gap:8px">
-      <button id="mirror" class="secondary" type="button">Flip direction</button>
-      <button id="reset" class="secondary" type="button">Reset counts</button>
-    </span>
+  <div id="boards" class="boards">
+    <div class="empty muted">No boards yet. Turn the boards on (LED blinks blue) and tap <b>+ Add board</b> once for each board.</div>
   </div>
 
+  <div class="row">
+    <span class="muted">Tap a sector to try it without a board.</span>
+    <span class="row" style="gap:8px">
+      <button id="mirror" class="secondary small" type="button">Flip direction</button>
+      <button id="reset" class="secondary small" type="button">Reset counts</button>
+    </span>
+  </div>
   <ul id="log" class="log"></ul>
 </div>
 
@@ -117,159 +131,344 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";  // board -> phone (notify)
 const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";  // phone -> board (write)
-
+const MAX_BOARDS = 4;
 const svgNS = "http://www.w3.org/2000/svg";
-const disc = document.getElementById("disc");
-const statusEl = document.getElementById("status");
-const errorEl = document.getElementById("error");
-const lastEl = document.getElementById("last");
-const lastTimeEl = document.getElementById("lastTime");
-const rawEl = document.getElementById("raw");
-const logEl = document.getElementById("log");
+const $ = id => document.getElementById(id);
 
 let mirrored = false;
 try { mirrored = localStorage.getItem("mirrored") === "1"; } catch (e) {}
-let touching = [0,0,0,0,0,0,0,0];
-let counts = [0,0,0,0,0,0,0,0];
-let device = null, rxChar = null, audio = null, startTime = Date.now();
+const boards = [];          // {key, device, rx, name, colorIdx, touching[], counts[], status, out, outTime, outSector, gotG, queue, ui}
+let audio = null, logStart = Date.now();
+// game: "idle" | "countdown" | "running" | "done"
+let game = "idle", runStart = 0, countdownTimer = null, rafId = 0, demoCount = 0;
+
+// ---------- small helpers ----------
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function fmt(ms) { return (ms / 1000).toFixed(2); }
+function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
+function addLog(text) {
+  const li = document.createElement("li");
+  li.textContent = "+" + ((Date.now() - logStart) / 1000).toFixed(1) + "s  " + text;
+  $("log").prepend(li); while ($("log").children.length > 60) $("log").lastChild.remove();
+}
+function tone(freq, dur, vol) {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "square"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol || 0.25, audio.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur + 0.01);
+  } catch (e) {}
+}
+function buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
 
 // ---------- drawing ----------
 const R_OUT = 200, R_IN = 62;
 function polar(r, deg) { const a = (deg - 90) * Math.PI / 180; return [r * Math.cos(a), r * Math.sin(a)]; }
 function wedgePath(i) {
-  // sector i (0 = S1) centred at the front (top); clockwise unless mirrored
   const dir = mirrored ? -1 : 1, c = dir * i * 45, a0 = c - 22.5, a1 = c + 22.5;
   const [x0, y0] = polar(R_OUT, a0), [x1, y1] = polar(R_OUT, a1), [x2, y2] = polar(R_IN, a1), [x3, y3] = polar(R_IN, a0);
   return `M${x0},${y0} A${R_OUT},${R_OUT} 0 0 1 ${x1},${y1} L${x2},${y2} A${R_IN},${R_IN} 0 0 0 ${x3},${y3} Z`;
 }
 function el(name, attrs, parent) { const e = document.createElementNS(svgNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
-const wedges = [], labels = [], countEls = [];
-function draw() {
-  disc.innerHTML = "";
-  el("text", { x: 0, y: -216, class: "front" }, disc).textContent = "▲ FRONT";
+function drawDisc(b) {
+  const svg = b.ui.svg; svg.innerHTML = "";
+  b.ui.wedges = []; b.ui.labels = []; b.ui.counts = [];
+  el("text", { x: 0, y: -216, class: "front" }, svg).textContent = "▲ FRONT";
   for (let i = 0; i < 8; i++) {
-    const w = el("path", { d: wedgePath(i), class: "wedge" }, disc);
-    w.addEventListener("click", () => onTouch(i + 1, true));
-    wedges[i] = w;
+    const w = el("path", { d: wedgePath(i), class: "wedge" }, svg);
+    w.addEventListener("click", () => simulateTouch(b, i + 1));
+    b.ui.wedges[i] = w;
     const c = (mirrored ? -1 : 1) * i * 45;
-    const [lx, ly] = polar(150, c), [cx, cy] = polar(108, c);
-    labels[i] = el("text", { x: lx, y: ly, class: "label" }, disc); labels[i].textContent = "S" + (i + 1);
-    countEls[i] = el("text", { x: cx, y: cy, class: "count" }, disc);
+    const [lx, ly] = polar(150, c), [cx, cy] = polar(104, c);
+    b.ui.labels[i] = el("text", { x: lx, y: ly, class: "label" }, svg); b.ui.labels[i].textContent = "S" + (i + 1);
+    b.ui.counts[i] = el("text", { x: cx, y: cy, class: "count" }, svg);
   }
-  el("circle", { cx: 0, cy: 0, r: R_OUT + 5, class: "rim" }, disc);
-  el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, disc);
-  render();
+  el("circle", { cx: 0, cy: 0, r: R_OUT + 6, class: "rim" }, svg);
+  el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, svg);
+  renderBoard(b);
 }
-function render() {
+function renderBoard(b) {
   for (let i = 0; i < 8; i++) {
-    const t = !!touching[i];
-    wedges[i].classList.toggle("touch", t);
-    labels[i].classList.toggle("touch", t);
-    countEls[i].classList.toggle("touch", t);
-    countEls[i].textContent = counts[i] ? "×" + counts[i] : "";
+    const t = !!b.touching[i];
+    b.ui.wedges[i].classList.toggle("touch", t);
+    b.ui.labels[i].classList.toggle("touch", t);
+    b.ui.counts[i].classList.toggle("touch", t);
+    b.ui.counts[i].textContent = b.counts[i] ? "×" + b.counts[i] : "";
   }
-  rawEl.textContent = "State: S:" + touching.join("");
+  const st = b.ui.status;
+  st.textContent = b.status; st.className = "pill " + (b.status === "Connected" || b.status === "Demo" ? "on" : b.status.endsWith("…") ? "busy" : "");
+  b.ui.reconnect.hidden = !b.device || b.status !== "Disconnected";
+  b.ui.card.classList.toggle("out", !!b.out);
+  let res = "";
+  if (b.out === "fell") res = "Out · S" + b.outSector + " · " + fmt(b.outTime) + " s";
+  else if (b.out === "start") res = "Out · rim down at start";
+  else if (b.out === "lost") res = "Lost connection";
+  else if (b.out === "stood") res = "Standing · " + fmt(b.outTime) + " s";
+  else if (game === "running" && b.inRun) res = "Balancing…";
+  b.ui.res.textContent = res;
 }
 
-// ---------- feedback ----------
-function beep() {
+function makeCard(b) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.style.setProperty("--pc", `var(--p${b.colorIdx + 1})`);
+  card.innerHTML = `
+    <div class="row" style="flex-wrap:nowrap">
+      <input aria-label="Player name" maxlength="16">
+      <span class="pill"></span>
+    </div>
+    <span class="id"></span>
+    <svg viewBox="-220 -232 440 452" role="img" aria-label="Board seen from above, 8 rim sectors, S1 at the front"></svg>
+    <div class="res" aria-live="polite"></div>
+    <div class="row" style="justify-content:flex-start">
+      <button class="secondary small" data-a="identify" type="button">Identify</button>
+      <button class="secondary small" data-a="reconnect" type="button" hidden>Reconnect</button>
+      <button class="secondary small" data-a="remove" type="button">Remove</button>
+    </div>`;
+  const input = card.querySelector("input");
+  input.value = b.name;
+  input.addEventListener("change", () => { b.name = input.value.trim() || ("Player " + (b.colorIdx + 1)); input.value = b.name; store("name:" + b.key, b.name); });
+  card.querySelector(".id").textContent = b.device ? (b.device.name || "BalanceBoard") : "Demo board (tap sectors)";
+  b.ui = { card, input, status: card.querySelector(".pill"), svg: card.querySelector("svg"), res: card.querySelector(".res"),
+           reconnect: card.querySelector('[data-a="reconnect"]') };
+  card.querySelector('[data-a="identify"]').addEventListener("click", () => identify(b));
+  b.ui.reconnect.addEventListener("click", () => connectGatt(b).catch(e => showError("Reconnect failed: " + (e.message || e))));
+  card.querySelector('[data-a="remove"]').addEventListener("click", () => removeBoard(b));
+  drawDisc(b);
+  return card;
+}
+function renderBoards() {
+  const box = $("boards");
+  box.innerHTML = "";
+  if (!boards.length) {
+    box.innerHTML = '<div class="empty muted">No boards yet. Turn the boards on (LED blinks blue) and tap <b>+ Add board</b> once for each board.</div>';
+  }
+  for (const b of boards) { if (!b.ui) makeCard(b); box.appendChild(b.ui.card); }
+  $("add").disabled = boards.length >= MAX_BOARDS;
+  $("demo").disabled = boards.length >= MAX_BOARDS;
+  updateGameUi();
+}
+
+// ---------- boards ----------
+function freeColor() { for (let c = 0; c < MAX_BOARDS; c++) if (!boards.some(b => b.colorIdx === c)) return c; return 0; }
+function newBoard(key, device) {
+  const colorIdx = freeColor();
+  return { key, device, rx: null, name: load("name:" + key) || ("Player " + (colorIdx + 1)), colorIdx,
+           touching: [0,0,0,0,0,0,0,0], counts: [0,0,0,0,0,0,0,0], status: device ? "Connecting…" : "Demo",
+           out: null, outTime: 0, outSector: 0, inRun: false, gotG: false, queue: Promise.resolve(), ui: null };
+}
+function isReady(b) { return !b.device || (b.device.gatt.connected && b.rx); }
+function write(b, text) {
+  if (!b.device || !b.rx) return Promise.resolve();
+  // one GATT operation at a time per board
+  b.queue = b.queue.then(() => b.rx.writeValue(new TextEncoder().encode(text))).catch(e => addLog(b.name + ": write failed (" + (e.message || e) + ")"));
+  return b.queue;
+}
+async function connectGatt(b) {
+  b.status = "Connecting…"; renderBoard(b);
   try {
-    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = "square"; o.frequency.value = 880;
-    g.gain.setValueAtTime(0.0001, audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.25, audio.currentTime + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.25);
-    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.26);
-  } catch (e) {}
+    const server = await b.device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(TX);
+    b.rx = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", e => handleMessage(b, new TextDecoder().decode(e.target.value)));
+    await tx.startNotifications();
+    b.status = "Connected"; renderBoard(b);
+    addLog(b.name + " connected");
+    write(b, "?");
+  } catch (e) {
+    b.status = "Disconnected"; renderBoard(b);
+    throw e;
+  } finally { updateGameUi(); }
 }
-function onTouch(n, simulated) {
-  counts[n - 1]++;
-  if (simulated) { touching[n - 1] = 1; render(); setTimeout(() => { touching[n - 1] = 0; render(); }, 400); }
-  try { navigator.vibrate && navigator.vibrate([180, 60, 180]); } catch (e) {}
-  beep();
-  lastEl.textContent = "Sector S" + n; lastEl.classList.add("alert");
-  setTimeout(() => lastEl.classList.remove("alert"), 1200);
-  const secs = ((Date.now() - startTime) / 1000).toFixed(1);
-  lastTimeEl.textContent = (simulated ? "Test tap" : "Rim touched the floor") + " at " + new Date().toLocaleTimeString();
-  addLog((simulated ? "test  " : "touch ") + "S" + n + "  +" + secs + " s");
-  render();
-}
-function addLog(text) {
-  const li = document.createElement("li"); li.textContent = text;
-  logEl.prepend(li); while (logEl.children.length > 40) logEl.lastChild.remove();
-}
-
-// ---------- Bluetooth ----------
-function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = "pill " + (cls || ""); }
-function showError(msg) { errorEl.textContent = msg; errorEl.hidden = !msg; }
-function handleMessage(msg) {
-  msg = msg.trim();
-  if (msg.startsWith("S:") && msg.length >= 10) {
-    touching = msg.slice(2, 10).split("").map(c => c === "1" ? 1 : 0);
-    render();
-  } else if (msg.startsWith("T:")) {
-    const n = parseInt(msg.slice(2), 10);
-    if (n >= 1 && n <= 8) onTouch(n, false);
-  }
-}
-async function connect() {
+async function addBoard() {
   showError("");
   if (!navigator.bluetooth) {
     showError("This browser can't use Bluetooth. Open this page in Chrome on Android, with Bluetooth and Location turned on.");
     return;
   }
-  beep();  // unlocks sound on the first tap
+  tone(880, 0.05, 0.05);  // unlocks sound on the first tap
+  let device;
   try {
-    setStatus("Searching…", "busy");
-    device = await navigator.bluetooth.requestDevice({ filters: [{ name: "BalanceBoard" }], optionalServices: [SERVICE] });
-    device.addEventListener("gattserverdisconnected", onDisconnected);
-    setStatus("Connecting…", "busy");
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(SERVICE);
-    const tx = await service.getCharacteristic(TX);
-    rxChar = await service.getCharacteristic(RX);
-    tx.addEventListener("characteristicvaluechanged", e => handleMessage(new TextDecoder().decode(e.target.value)));
-    await tx.startNotifications();
-    await rxChar.writeValue(new TextEncoder().encode("?"));
-    startTime = Date.now();
-    setStatus("Connected", "on");
-    document.getElementById("connect").textContent = "Connected to " + (device.name || "BalanceBoard");
-    addLog("connected");
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "BalanceBoard" }], optionalServices: [SERVICE] });
   } catch (e) {
-    setStatus("Not connected");
-    if (e && e.name !== "NotFoundError") showError("Connection failed: " + (e.message || e) + ". Check the board is powered and the LED blinks blue, then try again.");
+    if (e && e.name !== "NotFoundError") showError("Couldn't search: " + (e.message || e));
+    return;
   }
+  const existing = boards.find(b => b.key === device.id);
+  if (existing) {
+    if (!existing.device.gatt.connected) connectGatt(existing).catch(() => {});
+    else showError("That board is already added (" + existing.name + "). Pick the other one – press Identify to see which is which.");
+    return;
+  }
+  if (device.name === "BalanceBoard" && boards.some(b => b.device && b.device.name === "BalanceBoard"))
+    addLog("note: two boards called \"BalanceBoard\" – flash the new rim_ble firmware so each gets its own name");
+  const b = newBoard(device.id, device);
+  device.addEventListener("gattserverdisconnected", () => onDisconnected(b));
+  boards.push(b); renderBoards();
+  try { await connectGatt(b); identify(b); }
+  catch (e) { showError("Connection failed: " + (e.message || e) + ". Check the board is powered and the LED blinks blue, then tap Reconnect."); }
 }
-function onDisconnected() {
-  setStatus("Disconnected");
-  document.getElementById("connect").textContent = "Reconnect";
-  touching = [0,0,0,0,0,0,0,0]; render();
-  addLog("disconnected");
+function addDemo() {
+  demoCount++;
+  const b = newBoard("demo" + demoCount, null);
+  boards.push(b); renderBoards(); addLog(b.name + " added (demo)");
+}
+function removeBoard(b) {
+  if (b.device && b.device.gatt.connected) { b.removed = true; b.device.gatt.disconnect(); }
+  boards.splice(boards.indexOf(b), 1);
+  b.ui = null;
+  renderBoards();
+  checkRunOver();
+}
+function onDisconnected(b) {
+  b.rx = null; b.touching = [0,0,0,0,0,0,0,0];
+  if (b.removed) return;
+  b.status = "Disconnected";
+  if ((game === "running" || game === "countdown") && b.inRun && !b.out) { b.out = "lost"; b.outTime = Date.now() - runStart; }
+  addLog(b.name + " disconnected");
+  if (b.ui) renderBoard(b);
+  updateGameUi(); checkRunOver();
+}
+function identify(b) {
+  if (b.device) write(b, "!");
+  b.ui.card.animate([{ transform: "scale(1)" }, { transform: "scale(1.03)" }, { transform: "scale(1)" }], { duration: 400, iterations: 3 });
 }
 
-document.getElementById("connect").addEventListener("click", () => {
-  if (device && device.gatt.connected) return;
-  if (device) { // reconnect to the same board without the picker
-    setStatus("Connecting…", "busy");
-    device.gatt.connect().then(async server => {
-      const service = await server.getPrimaryService(SERVICE);
-      const tx = await service.getCharacteristic(TX);
-      rxChar = await service.getCharacteristic(RX);
-      tx.addEventListener("characteristicvaluechanged", e => handleMessage(new TextDecoder().decode(e.target.value)));
-      await tx.startNotifications();
-      await rxChar.writeValue(new TextEncoder().encode("?"));
-      setStatus("Connected", "on"); addLog("reconnected");
-      document.getElementById("connect").textContent = "Connected to " + (device.name || "BalanceBoard");
-    }).catch(() => connect());
-  } else connect();
+// ---------- messages from a board ----------
+function handleMessage(b, msg) {
+  msg = msg.trim();
+  if (msg.startsWith("S:") && msg.length >= 10) {
+    b.touching = msg.slice(2, 10).split("").map(c => c === "1" ? 1 : 0);
+    renderBoard(b);
+  } else if (msg.startsWith("T:")) {
+    const n = parseInt(msg.slice(2), 10);
+    if (n >= 1 && n <= 8) onTouch(b, n, false);
+  } else if (msg === "G") {
+    b.gotG = true;
+  } else if (msg.startsWith("F:")) {
+    const [, s, t] = msg.split(":");
+    playerOut(b, parseInt(s, 10), parseInt(t, 10));
+  }
+}
+function onTouch(b, n, simulated) {
+  b.counts[n - 1]++;
+  addLog(b.name + (simulated ? " test S" : " touch S") + n);
+  // old firmware has no board timing: time it on the phone instead
+  if (game === "running" && b.inRun && !b.out && (simulated || !b.gotG)) playerOut(b, n, Date.now() - runStart);
+  else if (game !== "running") { buzz(120); tone(880, 0.15); }
+  renderBoard(b);
+}
+function simulateTouch(b, n) {
+  b.touching[n - 1] = 1; renderBoard(b);
+  setTimeout(() => { b.touching[n - 1] = 0; renderBoard(b); }, 400);
+  onTouch(b, n, true);
+}
+
+// ---------- competition ----------
+function playerOut(b, sector, ms) {
+  if (game !== "running" || !b.inRun || b.out) return;
+  b.out = ms === 0 ? "start" : "fell"; b.outSector = sector; b.outTime = ms;
+  addLog(b.name + " OUT – S" + sector + " at " + fmt(ms) + " s");
+  buzz([180, 60, 180]); tone(330, 0.4, 0.3);
+  renderBoard(b);
+  checkRunOver();
+}
+function players() { return boards.filter(b => b.inRun); }
+function updateGameUi() {
+  const ready = boards.filter(isReady).length;
+  $("start").disabled = game === "countdown" || game === "running" || ready === 0;
+  $("start").textContent = game === "done" ? "Play again" : ready > 1 ? `Start (${ready} players)` : "Start";
+  $("stop").hidden = !(game === "countdown" || game === "running");
+  if (game === "idle") $("banner").textContent = ready ? (ready === 1 ? "1 board ready. Add another for a competition, or practise solo." : `${ready} boards ready. Players step on, then press Start.`)
+                                                        : "Connect one board per player, then press Start.";
+}
+function startGame() {
+  const list = boards.filter(isReady);
+  if (!list.length) return;
+  for (const b of boards) { b.inRun = list.includes(b); b.out = null; b.outTime = 0; b.outSector = 0; b.gotG = false; renderBoard(b); }
+  $("results").hidden = true; $("results").innerHTML = "";
+  game = "countdown"; updateGameUi();
+  let n = 3;
+  const tick = () => {
+    if (n > 0) {
+      $("clock").textContent = n; $("clock").classList.add("count"); $("banner").textContent = "Get balanced…";
+      tone(660, 0.12); n--; countdownTimer = setTimeout(tick, 1000);
+    } else go(list);
+  };
+  tick();
+}
+function go(list) {
+  game = "running"; runStart = Date.now();
+  $("clock").classList.remove("count"); $("banner").textContent = "GO!";
+  tone(1320, 0.35, 0.3);
+  for (const b of list) write(b, "G");   // each board times its own run
+  addLog("GO – " + list.map(b => b.name).join(" vs "));
+  for (const b of list) renderBoard(b);
+  updateGameUi();
+  const frame = () => { if (game !== "running") return; $("clock").textContent = fmt(Date.now() - runStart); rafId = requestAnimationFrame(frame); };
+  frame();
+}
+function checkRunOver() {
+  if (game !== "running") return;
+  const p = players();
+  if (p.length && p.every(b => b.out)) finish();
+  else if (p.length > 1) {
+    const left = p.filter(b => !b.out);
+    $("banner").textContent = left.length === 1 ? left[0].name + " is the last one standing!" : left.length + " still balancing";
+  }
+  if (!p.length) finish();
+}
+function stopGame() {
+  clearTimeout(countdownTimer);
+  if (game === "countdown") { game = "idle"; for (const b of boards) { b.inRun = false; renderBoard(b); } $("clock").textContent = "0.00"; $("clock").classList.remove("count"); updateGameUi(); return; }
+  if (game !== "running") return;
+  const t = Date.now() - runStart;
+  for (const b of players()) { write(b, "X"); if (!b.out) { b.out = "stood"; b.outTime = t; } }
+  finish();
+}
+function finish() {
+  game = "done"; cancelAnimationFrame(rafId);
+  const p = players();
+  // longest time wins; anyone still standing when stopped ranks above everyone who fell at an earlier time
+  const ranked = p.slice().sort((a, b) => (b.outTime - a.outTime) || ((b.out === "stood") - (a.out === "stood")));
+  const best = ranked.length ? ranked[0].outTime : 0;
+  $("clock").textContent = fmt(best);
+  if (p.length > 1 && ranked[0].outTime > 0 && ranked[0].out !== "lost") {
+    const tie = ranked[1] && ranked[1].outTime === ranked[0].outTime;
+    $("banner").textContent = tie ? "It's a tie!" : "🏆 " + ranked[0].name + " wins!";
+  } else $("banner").textContent = p.length === 1 ? "Your time: " + fmt(best) + " s" : "Run over";
+  $("results").innerHTML = "";
+  ranked.forEach((b, i) => {
+    const li = document.createElement("li");
+    const why = b.out === "fell" ? "S" + b.outSector : b.out === "start" ? "rim down at start" : b.out === "lost" ? "lost connection" : "still standing";
+    li.innerHTML = `<span class="pos"></span><span></span><span class="t"></span>`;
+    li.children[0].textContent = i + 1;
+    li.children[1].textContent = b.name + " · " + why; li.children[1].style.color = `var(--p${b.colorIdx + 1})`;
+    li.children[2].textContent = fmt(b.outTime) + " s";
+    $("results").appendChild(li);
+  });
+  $("results").hidden = !ranked.length;
+  addLog("result: " + ranked.map(b => b.name + " " + fmt(b.outTime)).join(", "));
+  for (const b of boards) renderBoard(b);
+  updateGameUi();
+}
+
+// ---------- buttons ----------
+$("add").addEventListener("click", addBoard);
+$("demo").addEventListener("click", addDemo);
+$("start").addEventListener("click", () => { tone(880, 0.05, 0.05); startGame(); });
+$("stop").addEventListener("click", stopGame);
+$("reset").addEventListener("click", () => { for (const b of boards) { b.counts = [0,0,0,0,0,0,0,0]; renderBoard(b); } $("log").innerHTML = ""; logStart = Date.now(); });
+$("mirror").addEventListener("click", () => {
+  mirrored = !mirrored; store("mirrored", mirrored ? "1" : "0");
+  for (const b of boards) drawDisc(b);
 });
-document.getElementById("reset").addEventListener("click", () => { counts = [0,0,0,0,0,0,0,0]; logEl.innerHTML = ""; startTime = Date.now(); render(); });
-document.getElementById("mirror").addEventListener("click", () => {
-  mirrored = !mirrored; try { localStorage.setItem("mirrored", mirrored ? "1" : "0"); } catch (e) {}
-  draw();
-});
-draw();
+renderBoards();
 </script>
 </body>
 </html>
