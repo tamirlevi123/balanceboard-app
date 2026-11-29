@@ -74,6 +74,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--copper); ou
 .card .id { font: 400 .75rem var(--font-mono); color: var(--muted); }
 .card .res { font: 700 1.6rem/1 var(--font-display); text-transform: uppercase; font-variant-numeric: tabular-nums; min-height: 1em; }
 .card.out .res { color: var(--touch); }
+.card.win { border-color: var(--ok); border-top-color: var(--ok); box-shadow: 0 0 0 2px var(--ok); }
+.card.win .res { color: var(--ok); }
 .empty { border: 1px dashed var(--line); border-radius: 14px; padding: 18px; text-align: center; }
 svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 .wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; cursor: pointer; }
@@ -89,7 +91,34 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 .log { font: 400 .8rem/1.6 var(--font-mono); color: var(--muted); max-height: 9.6em; overflow-y: auto; margin: 0; padding: 0; list-style: none;
   font-variant-numeric: tabular-nums; }
 .log li { min-width: 0; overflow-wrap: anywhere; }
+.stage { display: grid; gap: 16px; }
 @media (prefers-reduced-motion: reduce) { .wedge { transition: none; } .pill.busy::before { animation: none; } }
+
+/* Phone turned sideways: boards left and right, start button + timer + results in the middle,
+   all sized to fit the screen height. The log and extra buttons sit below (scroll to see them). */
+@media (orientation: landscape) {
+  body { padding-block: calc(6px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .wrap { max-width: 1200px; gap: 8px; }
+  header { height: 36px; flex-wrap: nowrap; }
+  h1 { font-size: 1.2rem; }
+  .stage { gap: 10px; height: calc(100dvh - 58px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 230px;
+    grid-template-columns: minmax(0, 1fr) minmax(170px, .75fr) minmax(0, 1fr);
+    grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)); }
+  #boards { display: contents; }
+  .card, .empty { min-height: 0; }
+  .card[data-side="left"], .empty { grid-column: 1; }
+  .card[data-side="right"] { grid-column: 3; }
+  .card { grid-row: var(--row, 1); grid-template-rows: auto minmax(0, 1fr) auto auto; padding: 8px 10px; gap: 4px; border-top-width: 5px; }
+  .card .id { display: none; }
+  .card svg { height: 100%; min-height: 0; }
+  .card input { font-size: 1.1rem; }
+  .card .res { font-size: 1.25rem; }
+  .game { grid-column: 2; grid-row: 1 / -1; align-content: center; padding: 10px; gap: 8px; min-height: 0; overflow-y: auto; }
+  .clock { font-size: clamp(2.2rem, 15vh, 4.2rem); }
+  .banner { font-size: .95rem; }
+  .results { gap: 2px; font-size: .9rem; }
+  .game .row { flex-wrap: wrap !important; }
+}
 </style>
 </head>
 <body>
@@ -97,25 +126,28 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
   <header>
     <h1>Balance Board</h1>
     <span class="row" style="gap:8px">
+      <button id="full" class="secondary small" type="button" hidden>Full screen</button>
       <button id="demo" class="secondary small" type="button">Add demo board</button>
       <button id="add" class="secondary" type="button">+ Add board</button>
     </span>
   </header>
   <p id="error" class="err" hidden></p>
 
+  <main id="stage" class="stage">
   <section class="game" aria-label="Competition">
     <div id="clock" class="clock">0.00</div>
     <div id="banner" class="banner" aria-live="polite">Connect one board per player, then press Start.</div>
     <ol id="results" class="results" hidden></ol>
     <div class="row" style="flex-wrap:nowrap">
       <button id="start" type="button" disabled>Start</button>
-      <button id="stop" class="secondary" type="button" hidden>Stop</button>
+      <button id="stop" class="secondary" type="button" style="width:100%" hidden>Stop</button>
     </div>
   </section>
 
   <div id="boards" class="boards">
     <div class="empty muted">No boards yet. Turn the boards on (LED blinks blue) and tap <b>+ Add board</b> once for each board.</div>
   </div>
+  </main>
 
   <div class="row">
     <span class="muted">Tap a sector to try it without a board.</span>
@@ -202,8 +234,10 @@ function renderBoard(b) {
   const st = b.ui.status;
   st.textContent = b.status; st.className = "pill " + (b.status === "Connected" || b.status === "Demo" ? "on" : b.status.endsWith("…") ? "busy" : "");
   b.ui.reconnect.hidden = !b.device || b.status !== "Disconnected";
-  b.ui.card.classList.toggle("out", !!b.out);
+  b.ui.card.classList.toggle("out", !!b.out && !b.winner);
+  b.ui.card.classList.toggle("win", !!b.winner);
   let res = "";
+  if (b.winner) res = "🏆 Winner · " + fmt(b.outTime) + " s"; else
   if (b.out === "fell") res = "Out · S" + b.outSector + " · " + fmt(b.outTime) + " s";
   else if (b.out === "start") res = "Out · rim down at start";
   else if (b.out === "lost") res = "Lost connection";
@@ -247,7 +281,13 @@ function renderBoards() {
   if (!boards.length) {
     box.innerHTML = '<div class="empty muted">No boards yet. Turn the boards on (LED blinks blue) and tap <b>+ Add board</b> once for each board.</div>';
   }
-  for (const b of boards) { if (!b.ui) makeCard(b); box.appendChild(b.ui.card); }
+  boards.forEach((b, i) => {   // sideways: players 1 and 3 on the left, 2 and 4 on the right
+    if (!b.ui) makeCard(b);
+    b.ui.card.dataset.side = i % 2 ? "right" : "left";
+    b.ui.card.style.setProperty("--row", String(Math.floor(i / 2) + 1));
+    box.appendChild(b.ui.card);
+  });
+  $("stage").style.setProperty("--rows", Math.max(1, Math.ceil(boards.length / 2)));
   $("add").disabled = boards.length >= MAX_BOARDS;
   $("demo").disabled = boards.length >= MAX_BOARDS;
   updateGameUi();
@@ -384,13 +424,14 @@ function updateGameUi() {
   $("start").disabled = game === "countdown" || game === "running" || ready === 0;
   $("start").textContent = game === "done" ? "Play again" : ready > 1 ? `Start (${ready} players)` : "Start";
   $("stop").hidden = !(game === "countdown" || game === "running");
+  $("start").hidden = !$("stop").hidden;
   if (game === "idle") $("banner").textContent = ready ? (ready === 1 ? "1 board ready. Add another for a competition, or practise solo." : `${ready} boards ready. Players step on, then press Start.`)
                                                         : "Connect one board per player, then press Start.";
 }
 function startGame() {
   const list = boards.filter(isReady);
   if (!list.length) return;
-  for (const b of boards) { b.inRun = list.includes(b); b.out = null; b.outTime = 0; b.outSector = 0; b.gotG = false; renderBoard(b); }
+  for (const b of boards) { b.inRun = list.includes(b); b.winner = false; b.out = null; b.outTime = 0; b.outSector = 0; b.gotG = false; renderBoard(b); }
   $("results").hidden = true; $("results").innerHTML = "";
   game = "countdown"; updateGameUi();
   let n = 3;
@@ -441,6 +482,7 @@ function finish() {
   if (p.length > 1 && ranked[0].outTime > 0 && ranked[0].out !== "lost") {
     const tie = ranked[1] && ranked[1].outTime === ranked[0].outTime;
     $("banner").textContent = tie ? "It's a tie!" : "🏆 " + ranked[0].name + " wins!";
+    if (!tie) ranked[0].winner = true;
   } else $("banner").textContent = p.length === 1 ? "Your time: " + fmt(best) + " s" : "Run over";
   $("results").innerHTML = "";
   ranked.forEach((b, i) => {
@@ -468,6 +510,19 @@ $("mirror").addEventListener("click", () => {
   mirrored = !mirrored; store("mirrored", mirrored ? "1" : "0");
   for (const b of boards) drawDisc(b);
 });
+// Full screen hides Chrome's bars so the boards get the whole height; on Android it also turns the screen sideways
+const root = document.documentElement;
+if (root.requestFullscreen) {
+  $("full").hidden = false;
+  $("full").addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+      await root.requestFullscreen({ navigationUI: "hide" });
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape").catch(() => {});
+    } catch (e) {}
+  });
+  document.addEventListener("fullscreenchange", () => { $("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
+}
 renderBoards();
 </script>
 </body>
