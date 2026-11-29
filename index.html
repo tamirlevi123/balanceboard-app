@@ -78,7 +78,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--copper); ou
 .card.win .res { color: var(--ok); }
 .empty { border: 1px dashed var(--line); border-radius: 14px; padding: 18px; text-align: center; }
 svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
-.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; cursor: pointer; }
+.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; }
+.wedge.tap { cursor: pointer; }
 .wedge.touch { fill: var(--touch); }
 .label { font: 700 30px var(--font-display); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .label.touch { fill: #fff; }
@@ -150,7 +151,7 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
   </main>
 
   <div class="row">
-    <span class="muted">Tap a sector to try it without a board.</span>
+    <span class="muted">No boards? Add a demo board and tap its sectors to try the game.</span>
     <span class="row" style="gap:8px">
       <button id="mirror" class="secondary small" type="button">Flip direction</button>
       <button id="reset" class="secondary small" type="button">Reset counts</button>
@@ -212,7 +213,10 @@ function drawDisc(b) {
   el("text", { x: 0, y: -216, class: "front" }, svg).textContent = "▲ FRONT";
   for (let i = 0; i < 8; i++) {
     const w = el("path", { d: wedgePath(i), class: "wedge" }, svg);
-    w.addEventListener("click", () => simulateTouch(b, i + 1));
+    if (!b.device) {   // only demo boards react to taps; a real board's picture is display-only
+      w.classList.add("tap");
+      w.addEventListener("click", () => simulateTouch(b, i + 1));
+    }
     b.ui.wedges[i] = w;
     const c = (mirrored ? -1 : 1) * i * 45;
     const [lx, ly] = polar(150, c), [cx, cy] = polar(104, c);
