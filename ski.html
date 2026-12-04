@@ -114,6 +114,9 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     <label class="slider">Steering sensitivity <span id="sensVal"></span>
       <input id="sens" type="range" min="0.5" max="2" step="0.1" value="1">
     </label>
+    <label class="slider">Gate width <span id="gateVal"></span>
+      <input id="gateW" type="range" min="4" max="16" step="1" value="7">
+    </label>
     <label class="check"><input id="flip" type="checkbox" checked>
       <span><b>Skier faces me</b> (flip left/right)<br>For playing facing the TV: lean right and the skier turns to its own right, which is left on the screen.</span>
     </label>
@@ -350,7 +353,11 @@ function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
 const W = 44;            // slope width in metres (trees beyond)
 // Course length in metres. Normal: about 45-60 s, long enough but not tiring on a wobble board.
 // Starter: about 30 s for a player who keeps going at normal speed (no tuck, no braking).
-const GATE_W = { normal: 7, starter: 11 };   // gate width in metres: Starter gates are wider
+const GATE_W = { normal: 7, starter: 11 };   // default gate width in metres per mode (slider in the menu, 4-16)
+const OBST_RATE = { normal: 1.3, starter: 0.9 }; // obstacles on the racing line, per gap between two gates
+function modeName() { return game.starter ? "starter" : "normal"; }
+const gateWMem = {};   // also kept in memory, for browsers that block storage
+function gateWidth() { const w = +(gateWMem[modeName()] || load("skiGateW:" + modeName())); return w >= 4 && w <= 16 ? w : GATE_W[modeName()]; }
 const LENS = { normal: 900, starter: 375 };   // starter: measured ~30 s avg (10 courses, steering only)
 let LEN = LENS.normal;
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -359,7 +366,7 @@ function makeCourse(seed) {
   const gates = [], trees = [], jumps = [];
   let y = 70, side = rnd() < .5 ? 1 : -1;
   while (y < LEN - 70) {
-    gates.push({ y, x: side * (3 + rnd() * 9), w: GATE_W[game.starter ? "starter" : "normal"], state: 0, color: gates.length % 2 ? "#2f6fd6" : "#e0362b" });
+    gates.push({ y, x: side * (3 + rnd() * 9), w: gateWidth(), state: 0, color: gates.length % 2 ? "#2f6fd6" : "#e0362b" });
     side = -side; y += 36 + rnd() * 24;
   }
   for (const f of [0.25, 0.55, 0.83]) {
@@ -376,7 +383,21 @@ function makeCourse(seed) {
     if (jumps.some(j => Math.abs(j.y - ty) < 16 && Math.abs(j.x - x) < j.w / 2 + 4)) continue;
     trees.push({ x, y: ty, r: 0.9 + rnd() * 0.8 });
   }
-  return { seed, gates, trees, jumps };
+  // Obstacles right on the racing line between gates, so you have to steer round them.
+  // Own random sequence, so the gates, trees and jumps of a course number stay the same.
+  const ro = mulberry32(seed * 7919 + 13), obstacles = [], rate = OBST_RATE[modeName()];
+  const ys = [...gates.map(g => g.y), LEN - 25];
+  for (let i = 0; i + 1 < ys.length; i++) {
+    const a = ys[i], b = ys[i + 1], n = Math.floor(rate) + (ro() < rate % 1 ? 1 : 0);
+    for (let k = 0; k < n; k++) {
+      const oy = a + (b - a) * (k + 1) / (n + 1) + (ro() - .5) * 6;
+      if (oy - a < 12 || b - oy < 12 || jumps.some(j => Math.abs(j.y - oy) < 20)) continue;
+      const ox = clamp(pathX(gates, oy) + (ro() * 2 - 1) * 2.5, -W / 2 + 5, W / 2 - 5);
+      const type = ["rock", "bale", "fence"][Math.floor(ro() * 3)];
+      obstacles.push(type === "fence" ? { type, x: ox, y: oy, w: 3.4, d: 0.7 } : { type, x: ox, y: oy, r: type === "rock" ? 1.3 + ro() * .4 : 1.1 });
+    }
+  }
+  return { seed, gates, trees, jumps, obstacles };
 }
 function pathX(gates, y) {   // the line through the gate centres
   if (!gates.length) return 0;
@@ -389,7 +410,7 @@ function pathX(gates, y) {   // the line through the gate centres
 
 // ===================== Game state & physics =====================
 const game = { mode: "menu", useBoard: false, seed: +(load("skiSeed") || 7), course: null, starter: load("skiMode") !== "normal" };
-function bestKey() { return (game.starter ? "skiBestS:" : "skiBest:") + game.seed; }
+function bestKey() { const w = gateWidth(); return (game.starter ? "skiBestS:" : "skiBest:") + game.seed + (w !== GATE_W[modeName()] ? ":w" + w : ""); }
 function setMode(starter) {
   game.starter = starter; store("skiMode", starter ? "starter" : "normal");
   LEN = starter ? LENS.starter : LENS.normal;
@@ -441,6 +462,11 @@ function physics(dt) {
   // trees and the edge of the slope
   if (sk.air <= 0) {
     if (Math.abs(sk.x) > W / 2) { sk.x = Math.sign(sk.x) * (W / 2 - 1.5); sk.head = 0; wipeout("Into the trees!"); return; }
+    for (const o of c.obstacles) {
+      const hit = o.type === "fence" ? Math.abs(o.x - sk.x) < o.w / 2 + 0.45 && Math.abs(o.y - sk.y) < o.d / 2 + 0.45
+                                     : Math.abs(o.y - sk.y) < 2.5 && Math.hypot(o.x - sk.x, o.y - sk.y) < o.r + 0.45;
+      if (hit) { sk.x += Math.sign(sk.x - o.x || 1) * 0.8; sk.y = o.y + 1.2; wipeout({ rock: "Hit a rock!", bale: "Hit a hay bale!", fence: "Hit the fence!" }[o.type]); return; }
+    }
     for (const t of c.trees) if (Math.abs(t.y - sk.y) < 2.5 && Math.hypot(t.x - sk.x, t.y - sk.y) < t.r + 0.45) {
       sk.x += Math.sign(sk.x - t.x || 1) * 1.2; wipeout("Crashed into a tree!"); return;
     }
@@ -484,6 +510,7 @@ function updateMenu() {
   for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String((b.dataset.mode === "starter") === game.starter));
   const best = load(bestKey());
   $("bestLine").textContent = (game.starter ? "Starter" : "Normal") + " · course #" + game.seed + (best ? " · best " + (+best).toFixed(2) + " s" : "");
+  $("gateW").value = gateWidth(); $("gateVal").textContent = gateWidth() + " m (" + (game.starter ? "Starter" : "Normal") + ")";
   $("sensVal").textContent = "×" + (+$("sens").value).toFixed(1);
 }
 function pauseToMenu(why) { if (why) toast(why, "bad"); showMenu(); }
@@ -593,6 +620,8 @@ function draw() {
       ctx.fillStyle = "#0f1d28"; ctx.beginPath(); ctx.arc(px, py, Math.max(2, scale * .18), 0, 7); ctx.fill();
     }
   }
+  // obstacles: dark outlines and strong colours so they stand out on the snow
+  for (const o of c.obstacles) if (Y(o.y) > -60 && Y(o.y) < Hpx + 60) drawObstacle(o, X(o.x), Y(o.y), scale);
   // trees on the slope
   for (const t of c.trees) if (Y(t.y) > -60 && Y(t.y) < Hpx + 60) drawTree(X(t.x), Y(t.y), t.r * scale, false);
   // spray
@@ -600,6 +629,30 @@ function draw() {
   for (const p of sk.spray) { ctx.globalAlpha = Math.max(0, p.life / .6); ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), scale * .22, 0, 7); ctx.fill(); }
   ctx.globalAlpha = 1;
   drawSkier(X(sk.x), Y(sk.y), scale);
+}
+function drawObstacle(o, x, y, s) {
+  ctx.lineWidth = Math.max(2, s * .12); ctx.strokeStyle = "#0f1d28";
+  if (o.type === "fence") {
+    const w = o.w * s, d = Math.max(6, o.d * s);
+    ctx.fillStyle = "rgba(15,29,40,.2)"; ctx.fillRect(x - w / 2 + s * .4, y - d / 2 + s * .4, w, d);
+    ctx.fillStyle = "#ff6a1a"; ctx.fillRect(x - w / 2, y - d / 2, w, d);
+    ctx.fillStyle = "#fff";                                  // warning stripes
+    for (let i = 0; i < 6; i += 2) ctx.fillRect(x - w / 2 + i * w / 6, y - d / 2, w / 6, d);
+    ctx.strokeRect(x - w / 2, y - d / 2, w, d);
+    return;
+  }
+  const r = o.r * s;
+  ctx.fillStyle = "rgba(15,29,40,.22)"; ctx.beginPath(); ctx.ellipse(x + r * .45, y + r * .35, r * 1.05, r * .6, 0, 0, 7); ctx.fill();
+  if (o.type === "rock") {
+    ctx.fillStyle = "#6b7680"; ctx.beginPath();
+    for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2, rr = r * (0.82 + 0.18 * Math.sin(i * 2.3 + o.x)); ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#9aa5ae"; ctx.beginPath(); ctx.arc(x - r * .25, y - r * .3, r * .35, 0, 7); ctx.fill();
+  } else {                                                   // round hay bale
+    ctx.fillStyle = "#d9a63a"; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#a87720"; ctx.lineWidth = Math.max(1, s * .08);
+    for (const k of [.65, .35]) { ctx.beginPath(); ctx.arc(x, y, r * k, 0, 7); ctx.stroke(); }
+  }
 }
 function drawTree(x, y, r, edge) {
   ctx.fillStyle = "rgba(15,29,40,.16)"; ctx.beginPath(); ctx.ellipse(x + r * .5, y + r * .35, r * 1.05, r * .55, 0, 0, 7); ctx.fill();
@@ -665,6 +718,7 @@ $("bPlayBoard").onclick = playBoard;
 $("bCalib").onclick = () => { game.useBoard = true; audioUnlock(); startCalib(() => { showMenu(); toast("Calibrated", "good"); }); };
 $("bPlayKeys").onclick = playKeys;
 $("sens").oninput = () => { store("skiSens", $("sens").value); updateMenu(); };
+$("gateW").oninput = () => { gateWMem[modeName()] = $("gateW").value; store("skiGateW:" + modeName(), $("gateW").value); resetRun(); updateMenu(); };
 $("bNewCourse").onclick = () => { game.seed = 1 + Math.floor(Math.random() * 9999); store("skiSeed", game.seed); resetRun(); updateMenu(); };
 $("bFull").onclick = () => { const d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || (() => {})).call(d); };
 $("cRedo").onclick = () => startCalib(calib.onDone);
