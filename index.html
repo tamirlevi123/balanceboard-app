@@ -77,7 +77,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--copper); ou
 .card.win { border-color: var(--ok); border-top-color: var(--ok); box-shadow: 0 0 0 2px var(--ok); }
 .card.win .res { color: var(--ok); }
 .empty { border: 1px dashed var(--line); border-radius: 14px; padding: 18px; text-align: center; }
-svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
+svg { width: 100%; height: auto; display: block; touch-action: manipulation; overflow: visible; }
 .wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; }
 .wedge.tap { cursor: pointer; }
 .wedge.touch { fill: var(--touch); }
@@ -91,6 +91,9 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 /* tilt from the board's sensor: a dot that moves toward the low side, angle in the middle */
 .tilt-line { stroke: var(--pc); stroke-width: 4; stroke-linecap: round; opacity: .55; pointer-events: none; }
 .tilt-dot { fill: var(--pc); stroke: var(--panel); stroke-width: 4; pointer-events: none; }
+.spin { transition: transform .1s linear; }
+.turn { font: 600 22px var(--font-body); fill: var(--pc); text-anchor: end; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .spin { transition: none; } }
 .tilt-deg { font: 700 34px var(--font-display); fill: var(--fg); text-anchor: middle; dominant-baseline: central; pointer-events: none; font-variant-numeric: tabular-nums; }
 
 .log { font: 400 .8rem/1.6 var(--font-mono); color: var(--muted); max-height: 9.6em; overflow-y: auto; margin: 0; padding: 0; list-style: none;
@@ -212,7 +215,10 @@ function wedgePath(i) {
 }
 function el(name, attrs, parent) { const e = document.createElementNS(svgNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
 function drawDisc(b) {
-  const svg = b.ui.svg; svg.innerHTML = "";
+  const root = b.ui.svg; root.innerHTML = "";
+  // Everything that belongs to the board goes in one group, which turns when the board turns.
+  const svg = el("g", { class: "spin" }, root);
+  b.ui.spin = svg;
   b.ui.wedges = []; b.ui.labels = []; b.ui.counts = [];
   el("text", { x: 0, y: -216, class: "front" }, svg).textContent = "▲ FRONT";
   for (let i = 0; i < 8; i++) {
@@ -231,7 +237,11 @@ function drawDisc(b) {
   el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, svg);
   b.ui.tiltLine = el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line" }, svg);
   b.ui.tiltDot = el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot" }, svg);
-  b.ui.tiltDeg = el("text", { x: 0, y: 0, class: "tilt-deg" }, svg);
+  b.ui.tiltDeg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);         // stays upright
+  b.ui.turn = el("text", { x: 218, y: -210, class: "turn" }, root);
+  el("title", {}, b.ui.turn).textContent = "How far the board has turned. Tap to reset to 0.";
+  b.ui.turnText = el("tspan", {}, b.ui.turn);
+  b.ui.turn.addEventListener("click", () => write(b, "Y"));
   renderBoard(b);
   renderTilt(b);
 }
@@ -242,6 +252,12 @@ function renderTilt(b) {
   if (!b.ui || !b.ui.tiltDot) return;
   const show = !!b.tilt;
   for (const k of ["tiltLine", "tiltDot", "tiltDeg"]) b.ui[k].style.display = show ? "" : "none";
+  // Turn: the board picture rotates like the real board (clockwise on screen = clockwise from above).
+  const hasTurn = show && b.tilt.length > 2;
+  b.ui.turn.style.display = hasTurn ? "" : "none";
+  const screenDeg = hasTurn ? -(mirrored ? -1 : 1) * b.tilt[2] : 0;
+  b.ui.spin.setAttribute("transform", "rotate(" + screenDeg + ")");
+  if (hasTurn) b.ui.turnText.textContent = (screenDeg > 0 ? "↻ " : screenDeg < 0 ? "↺ " : "") + Math.abs(Math.round(screenDeg)) + "°";
   if (!show) return;
   const [p, r] = b.tilt, deg = Math.hypot(p, r);
   const ang = (mirrored ? -1 : 1) * Math.atan2(r, p) * 180 / Math.PI;
@@ -421,13 +437,15 @@ function handleMessage(b, msg) {
     if (n >= 1 && n <= 8) onTouch(b, n, false);
   } else if (msg.startsWith("A:")) {
     const v = msg.slice(2).split(",").map(Number);
-    if (v.length === 2 && v.every(Number.isFinite)) {
+    if ((v.length === 2 || v.length === 3) && v.every(Number.isFinite)) {   // pitch, roll[, turn]
       const first = !b.tilt;
       b.tilt = v; renderTilt(b);
       if (first) renderBoard(b);   // shows the Zero tilt button
     }
   } else if (msg === "Z") {
     addLog(b.name + " tilt zeroed");
+  } else if (msg === "Y") {
+    addLog(b.name + " turn reset");
   } else if (msg === "G") {
     b.gotG = true;
   } else if (msg.startsWith("F:")) {
