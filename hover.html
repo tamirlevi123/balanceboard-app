@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120a2e">
+<title>Balance Hover</title>
+<style>
+/* Balance Hover: ride a hoverboard down a neon canyon, seen from behind, and dodge what comes at you.
+   Lean left/right = slide left/right, lean back = rise, lean forward = sink.
+   Full-screen canvas (pseudo-3D), a small HUD, and overlay panels for menu, calibration, camera and results. */
+:root {
+  --ink: #120a2e; --panel: rgba(18, 10, 46, .92); --fg: #f4f0ff; --muted: #b6a9d8;
+  --accent: #19d3ff; --hot: #ff3fa4; --ok: #46e38f; --bad: #ff4a5d; --line: rgba(255,255,255,.16);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, Consolas, "SF Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--fg); font: 16px/1.45 var(--font); }
+canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
+
+.hud { position: fixed; inset: 0 0 auto 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 0; pointer-events: none; }
+.hud .box { background: rgba(18,10,46,.72); border-radius: 12px; padding: 6px 12px; }
+.hud .big { font: 700 2rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.hud .small { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.shields { font-size: 1.3rem; letter-spacing: 2px; }
+
+.toast { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); font: 800 clamp(1.6rem, 6vw, 3rem)/1.1 var(--font);
+  text-align: center; color: #fff; text-shadow: 0 3px 14px rgba(0,0,0,.6); pointer-events: none; opacity: 0; transition: opacity .25s; white-space: pre-line; }
+.toast.on { opacity: 1; }
+.toast.bad { color: #ffc6cf; }
+.toast.good { color: #c9fff0; }
+
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(18,10,46,.35); }
+.overlay[hidden] { display: none; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 22px; width: min(460px, 100%);
+  display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.45); max-height: calc(100dvh - 32px); overflow-y: auto; }
+h1 { margin: 0; font: 800 2.2rem/1 var(--font); letter-spacing: -.01em; }
+h1 span { color: var(--accent); }
+h2 { margin: 0; font: 700 1.4rem/1.2 var(--font); }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: .92rem; }
+button { font: 600 1rem var(--font); border-radius: 12px; padding: 13px 16px; border: 0; cursor: pointer; background: var(--hot); color: #fff; width: 100%; }
+button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.row { display: flex; gap: 10px; align-items: center; }
+.row > * { flex: 1; }
+.status { font-size: .9rem; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.status.on { color: var(--ok); } .status.on::before { background: var(--ok); }
+label.slider { display: grid; gap: 4px; font-size: .9rem; color: var(--muted); }
+input[type=range] { width: 100%; accent-color: var(--hot); }
+.keys { font-size: .85rem; color: var(--muted); }
+kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--fg); }
+
+.gauge { justify-self: center; width: 170px; height: 170px; }
+.gauge circle.ring { fill: rgba(255,255,255,.05); stroke: var(--line); stroke-width: 2; }
+.gauge circle.dot { fill: var(--hot); }
+.bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s linear; }
+
+.results { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.results .t { font-family: var(--mono); text-align: right; }
+.results .total { font-weight: 800; font-size: 1.3rem; border-top: 1px solid var(--line); padding-top: 6px; }
+.best { color: var(--ok); font-weight: 700; }
+.holder { display: flex; gap: 12px; align-items: center; }
+.holder[hidden] { display: none; }
+.avatar { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; border: 3px solid var(--accent); flex: none; background: #000; }
+.avatar.small { width: 42px; height: 42px; border-width: 2px; }
+.avatar.empty { display: grid; place-items: center; font-size: 1.4rem; color: var(--muted); border-style: dashed; border-color: var(--line); }
+.camwrap { position: relative; aspect-ratio: 1; width: min(320px, 100%); justify-self: center; border-radius: 18px; overflow: hidden; background: #000; }
+.camwrap video, .camwrap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.camwrap video { transform: scaleX(-1); }
+.camwrap .ringguide { position: absolute; inset: 12%; border: 3px dashed rgba(255,255,255,.55); border-radius: 50%; pointer-events: none; }
+.camwrap .count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 5rem var(--font); color: #fff; text-shadow: 0 4px 18px rgba(0,0,0,.6); pointer-events: none; }
+.flash { animation: flash .35s ease-out; }
+@keyframes flash { from { box-shadow: inset 0 0 0 999px #fff; } to { box-shadow: inset 0 0 0 999px transparent; } }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: rgba(255,255,255,.06); border-radius: 14px; padding: 5px; }
+.modes button { background: transparent; color: var(--fg); padding: 10px 8px; border-radius: 10px; }
+.modes button[aria-pressed="true"] { background: var(--fg); color: var(--ink); }
+.modes button small { display: block; font-weight: 500; font-size: .78rem; opacity: .75; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="The hoverboard rider seen from behind, flying down a neon canyon"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="box">
+    <div class="big" id="hScore">0</div>
+    <div class="small" id="hDist">0 m</div>
+  </div>
+  <div class="box" style="text-align:right">
+    <div class="shields" id="hShields" aria-label="Shields"></div>
+    <div class="small" id="hSpeed">0 km/h</div>
+  </div>
+</div>
+<div class="toast" id="toast" aria-live="polite"></div>
+
+<!-- start menu -->
+<div class="overlay" id="menu">
+  <div class="panel">
+    <h1>Balance <span>Hover</span></h1>
+    <p class="muted">Ride the hoverboard and dodge everything coming at you. Lean left and right to slide,
+      lean back to rise, lean forward to sink. Go over low walls, under beams, through the windows, and grab the gold rings.
+      You have 3 shields; every hit costs one.</p>
+    <div class="modes" role="group" aria-label="Mode">
+      <button type="button" data-mode="starter">Starter<small>slower · rim touches don't count</small></button>
+      <button type="button" data-mode="normal">Normal<small>faster · rim touch = hit</small></button>
+    </div>
+    <div class="row">
+      <div id="faceBox" style="flex:none"></div>
+      <div style="display:grid;gap:6px">
+        <button id="bFace" class="ghost" type="button">📸 Put your face on the rider</button>
+        <button id="bFaceOff" class="ghost" type="button" hidden style="padding:8px">Remove the face</button>
+      </div>
+    </div>
+    <div class="status" id="bStatus">No board connected</div>
+    <button id="bConnect" type="button">Connect board</button>
+    <div class="row">
+      <button id="bPlayBoard" type="button" disabled>Ride with the board</button>
+      <button id="bCalib" class="ghost" type="button" disabled style="flex:.55">Calibrate</button>
+    </div>
+    <p class="muted" id="calLine" hidden></p>
+    <button id="bPlayKeys" class="ghost" type="button">Try it with the keyboard</button>
+    <label class="slider">Sensitivity <span id="sensVal"></span>
+      <input id="sens" type="range" min="0.5" max="2" step="0.1" value="1">
+    </label>
+    <p class="keys">Keyboard: <kbd>←</kbd> <kbd>→</kbd> slide, <kbd>↑</kbd> rise, <kbd>↓</kbd> sink, <kbd>Esc</kbd> menu.</p>
+    <div class="holder"><img id="mPhoto" class="avatar small" alt="Record holder" hidden><p class="muted" id="bestLine"></p></div>
+    <button id="bFull" class="ghost" type="button">Full screen</button>
+    <p class="err muted" id="err" hidden></p>
+  </div>
+</div>
+
+<!-- calibration (same steps and saved data as Balance Ski) -->
+<div class="overlay" id="calib" hidden>
+  <div class="panel">
+    <h2 id="cTitle">Stand on the board</h2>
+    <p class="muted" id="cText"></p>
+    <svg class="gauge" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle class="ring" r="55"></circle>
+      <circle class="ring" r="22" style="fill:none"></circle>
+      <line x1="-55" y1="0" x2="55" y2="0" stroke="rgba(255,255,255,.12)"></line>
+      <line x1="0" y1="-55" x2="0" y2="55" stroke="rgba(255,255,255,.12)"></line>
+      <circle class="dot" id="cDot" r="8"></circle>
+    </svg>
+    <div class="bar"><i id="cBar"></i></div>
+    <div class="row">
+      <button id="cRedo" class="ghost" type="button">Start over</button>
+      <button id="cCancel" class="ghost" type="button">Back</button>
+    </div>
+  </div>
+</div>
+
+<!-- camera: the rider's face, or a new record holder -->
+<div class="overlay" id="cam" hidden>
+  <div class="panel">
+    <h2 id="camTitle">Your face on the rider</h2>
+    <div class="camwrap" id="camWrap">
+      <video id="camVideo" playsinline muted></video>
+      <img id="camStill" alt="The photo" hidden>
+      <div class="ringguide"></div>
+      <div class="count" id="camCount"></div>
+    </div>
+    <p class="muted" id="camMsg">Look at the camera. The photo stays on this device only.</p>
+    <div class="row">
+      <button id="camTake" type="button">Take photo</button>
+      <button id="camSave" type="button" hidden>Use this photo</button>
+      <button id="camRetake" class="ghost" type="button" hidden>Retake</button>
+    </div>
+    <button id="camSkip" class="ghost" type="button">Skip</button>
+  </div>
+</div>
+
+<!-- results -->
+<div class="overlay" id="result" hidden>
+  <div class="panel">
+    <h2 id="rTitle">Game over</h2>
+    <div class="results" id="rList"></div>
+    <div class="holder" id="rHolder" hidden><img id="rPhoto" class="avatar" alt="Photo of the record holder"><p class="muted" id="rHolderText">Record holder</p></div>
+    <p id="rBest"></p>
+    <button id="rCam" type="button" hidden>📸 Photo of the new record holder</button>
+    <div class="row">
+      <button id="rAgain" type="button">Ride again</button>
+      <button id="rMenu" class="ghost" type="button">Menu</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===================== Bluetooth (same service as the Balance Board app) =====================
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";  // board -> phone (notify)
+const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";  // phone -> board (write)
+const $ = id => document.getElementById(id);
+const board = { device: null, rx: null, connected: false, tilt: null, lastAt: 0 };
+
+const mem = {};        // fallback when the browser blocks storage (or it is full)
+function store(k, v) { mem[k] = String(v); try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { let v = null; try { v = localStorage.getItem(k); } catch (e) {} return v !== null ? v : (k in mem ? mem[k] : null); }
+function forget(k) { delete mem[k]; try { localStorage.removeItem(k); } catch (e) {} }
+function showErr(m) { $("err").textContent = m; $("err").hidden = !m; }
+
+async function connectBoard() {
+  showErr("");
+  if (!navigator.bluetooth) { showErr("This browser can't use Bluetooth. Open the page in Chrome on Android (or Chrome on a laptop), or try it with the keyboard."); return; }
+  let device;
+  try { device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "BalanceBoard" }], optionalServices: [SERVICE] }); }
+  catch (e) { if (e && e.name !== "NotFoundError") showErr("Couldn't search: " + (e.message || e)); return; }
+  board.device = device; cal = null;                 // calibration belongs to one board
+  device.addEventListener("gattserverdisconnected", onDisconnect);
+  await gattConnect();
+}
+async function gattConnect() {
+  setStatus("Connecting…", false);
+  try {
+    const server = await board.device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(TX);
+    board.rx = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", e => onMessage(new TextDecoder().decode(e.target.value)));
+    await tx.startNotifications();
+    board.connected = true;
+    setStatus("Connected to " + (board.device.name || "board") + " – waiting for tilt…", true);
+  } catch (e) {
+    setStatus("Connection failed – try again", false);
+    showErr("Connection failed: " + (e.message || e));
+  }
+  updateMenu();
+}
+function onDisconnect() {
+  board.connected = false; board.rx = null; board.tilt = null;
+  setStatus("Board disconnected", false);
+  if ((game.mode === "play" || game.mode === "countdown") && game.useBoard) pauseToMenu("Board disconnected");
+  if (game.mode === "calib") showMenu();
+  updateMenu();
+}
+function setStatus(text, on) { $("bStatus").textContent = text; $("bStatus").classList.toggle("on", on); }
+
+function onMessage(msg) {
+  msg = msg.trim();
+  if (msg.startsWith("A:")) {
+    const v = msg.slice(2).split(",").map(Number);
+    if (v.length >= 2 && v.slice(0, 2).every(Number.isFinite)) {
+      const first = !board.tilt;
+      board.tilt = [v[0], v[1]];
+      board.lastAt = performance.now();
+      if (first) { setStatus("Connected to " + (board.device.name || "board"), true); updateMenu(); }
+    }
+  } else if (msg.startsWith("T:")) {
+    const n = parseInt(msg.slice(2), 10);
+    if (game.mode === "calib") calRimTouch();
+    else if (game.mode === "play" && game.useBoard && !game.starter) hit("Rim touched S" + n);   // Starter ignores the rim
+  }
+}
+
+// ===================== Calibration (shared with Balance Ski: same steps, same saved data) =====================
+//   1. Board empty and level -> zero.   2-5. Lean forward, back, left, right as far as you can.
+// Full slide speed at 60% of the way to the rim sideways, full rise/sink at 40% forward/back.
+const STEER_SHARE = 0.6, LEAN_SHARE = 0.4;
+let cal = null;   // {v:2, zero:[p,r], right:[x,y], fwd:[x,y], range:{r,l,f,b}} (degrees)
+function calKey() { return "skiCal:" + ((board.device && board.device.name) || "board"); }
+function loadCal() { try { const c = JSON.parse(load(calKey())); if (c && c.v === 2 && c.range) return c; } catch (e) {} return null; }
+const CAL_STEPS = [
+  { key: "zero", title: "Step off the board", text: "Leave the board empty and level, and keep it still…" },
+  { key: "f", title: "Step on and lean FORWARD", text: "Lean towards the screen as far as you can, until the rim touches the floor, and hold for a moment." },
+  { key: "b", title: "Lean BACK", text: "Now lean backwards until the rim touches the floor (or as far as feels safe)." },
+  { key: "l", title: "Lean LEFT", text: "Lean to your left until the rim touches the floor." },
+  { key: "r", title: "Lean RIGHT", text: "And to your right until the rim touches the floor." }
+];
+const calib = { step: 0, hold: 0, samples: [], armed: false, peak: null, rim: false, got: {}, onDone: null };
+function startCalib(onDone) {
+  Object.assign(calib, { step: 0, hold: 0, samples: [], armed: false, peak: null, rim: false, got: {}, onDone });
+  showOverlay("calib"); game.mode = "calib"; showCalStep();
+}
+function showCalStep(note) {
+  const s = CAL_STEPS[calib.step];
+  $("cTitle").textContent = s.title;
+  $("cText").textContent = (note ? note + " " : "") + s.text + (calib.step > 0 && !calib.armed ? " First bring the board back to the middle." : "");
+  $("cBar").style.width = "0";
+}
+function avg(list) { const a = [0, 0]; for (const v of list) { a[0] += v[0]; a[1] += v[1]; } return [a[0] / list.length, a[1] / list.length]; }
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const unit = v => { const n = Math.hypot(v[0], v[1]) || 1; return [v[0] / n, v[1] / n]; };
+function calRimTouch() { if (calib.step > 0 && calib.armed) calib.rim = true; }
+function calTick(dt) {
+  const t = board.tilt;
+  if (!t) return;
+  const zero = calib.step === 0 ? avg(calib.samples.length ? calib.samples : [t]) : calib.got.zero;
+  const d = [t[0] - zero[0], t[1] - zero[1]], mag = Math.hypot(d[0], d[1]);
+  $("cDot").setAttribute("cx", clamp(d[1] * 2, -50, 50));
+  $("cDot").setAttribute("cy", clamp(-d[0] * 2, -50, 50));
+  let progress;
+  if (calib.step === 0) {
+    calib.samples.push(t.slice()); if (calib.samples.length > 40) calib.samples.shift();
+    const m = avg(calib.samples);
+    calib.hold = calib.samples.every(s => Math.hypot(s[0] - m[0], s[1] - m[1]) < 1.5) ? calib.hold + dt : 0;
+    progress = calib.hold / 1.5;
+    if (calib.hold >= 1.5) return nextCalStep("zero", m);
+  } else {
+    if (!calib.armed) { if (mag < 4) { calib.armed = true; showCalStep(); } $("cBar").style.width = "0"; return; }
+    if (!calib.peak || mag > Math.hypot(calib.peak[0], calib.peak[1])) calib.peak = d.slice();
+    calib.hold = mag > 6 ? calib.hold + dt : 0;
+    progress = calib.hold / 1.5;
+    if ((calib.rim && mag > 5) || calib.hold >= 1.5) return nextCalStep(CAL_STEPS[calib.step].key, calib.peak);
+    calib.rim = false;
+  }
+  $("cBar").style.width = Math.min(100, progress * 100) + "%";
+}
+function nextCalStep(key, value) {
+  calib.got[key] = value;
+  beep(660, .08);
+  calib.step++; Object.assign(calib, { hold: 0, samples: [], armed: false, peak: null, rim: false });
+  if (calib.step < CAL_STEPS.length) return showCalStep();
+  const { zero, f, b, l, r } = calib.got;
+  const right = unit([r[0] - l[0], r[1] - l[1]]), fwdRaw = unit([f[0] - b[0], f[1] - b[1]]);
+  if (dot(f, b) >= 0 || dot(l, r) >= 0 || Math.abs(dot(right, fwdRaw)) > 0.5) {
+    calib.step = 1; calib.got = { zero };
+    beep(220, .2); return showCalStep("That didn't look right – let's do the leans again.");
+  }
+  const p = [-right[1], right[0]], fwd = dot(p, fwdRaw) >= 0 ? p : [-p[0], -p[1]];
+  const range = { r: dot(r, right), l: -dot(l, right), f: dot(f, fwd), b: -dot(b, fwd) };
+  for (const k in range) range[k] = Math.max(5, +range[k].toFixed(1));
+  cal = { v: 2, zero, right, fwd, range };
+  store(calKey(), JSON.stringify(cal));
+  calib.onDone && calib.onDone();
+}
+function calSummary() {
+  if (!cal) return "Not calibrated yet – it runs once when you start, or tap Calibrate.";
+  const r = cal.range;
+  return `Calibrated: rim at about ${Math.round((r.l + r.r) / 2)}° left/right, ${Math.round((r.f + r.b) / 2)}° forward/back.`;
+}
+
+// ===================== Controls =====================
+// input.side -1..1 (+ = right), input.rise -1..1 (+ = up: leaning BACK). Both set a speed, not a position:
+// back to level and the rider holds where it is.
+const keys = {};
+addEventListener("keydown", e => {
+  keys[e.key] = true;
+  if (e.key === "Escape" && (game.mode === "play" || game.mode === "countdown")) pauseToMenu("");
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key) && game.mode !== "menu") e.preventDefault();
+});
+addEventListener("keyup", e => { keys[e.key] = false; });
+const input = { side: 0, rise: 0 };
+let kSide = 0, kRise = 0;
+function readInput(dt) {
+  const sens = +$("sens").value;
+  if (game.useBoard && board.tilt && cal) {
+    const d = [board.tilt[0] - cal.zero[0], board.tilt[1] - cal.zero[1]];
+    const along = v => d[0] * v[0] + d[1] * v[1];
+    const dead = (x, z) => Math.sign(x) * Math.max(0, Math.abs(x) - z);
+    const s = dead(along(cal.right), 1.5), l = dead(along(cal.fwd), 1.5), R = cal.range;
+    const full = (range, share) => Math.max(1, range * share - 1.5);
+    input.side = clamp(s / full(s > 0 ? R.r : R.l, STEER_SHARE / sens), -1, 1);
+    input.rise = -clamp(l / full(l > 0 ? R.f : R.b, LEAN_SHARE / sens), -1, 1);   // forward = down, back = up
+  } else {
+    const ts = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), tr = (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0);
+    kSide += (ts - kSide) * Math.min(1, dt * 8 * sens); kRise += (tr - kRise) * Math.min(1, dt * 8 * sens);
+    input.side = kSide; input.rise = kRise;
+  }
+}
+function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+
+// ===================== The world =====================
+// x = sideways (m, + right), y = height above the floor (m), z = distance ahead of the camera (m).
+// The rider flies at z = RZ in front of the camera; obstacles come towards it.
+const XMAX = 5, YMIN = 0.4, YMAX = 4.6;      // where the rider's board can go
+const RIDER_H = 1.75, RIDER_HW = 0.55;       // rider's body above the board, half width
+const RZ = 7, SPAWN = 140, WALL = 7;         // rider distance, how far ahead things appear, canyon half width
+const MODES = {
+  starter: { v0: 13, v1: 22, ramp: 120, gap0: 2.6, gap1: 1.8 },   // speed m/s from v0 to v1 over `ramp` seconds; gap = seconds between obstacles
+  normal:  { v0: 17, v1: 32, ramp: 120, gap0: 2.0, gap1: 1.15 }
+};
+const game = { mode: "menu", useBoard: false, starter: load("hoverMode") !== "normal" };
+const modeName = () => game.starter ? "starter" : "normal";
+const rd = {};   // the rider and the run
+function resetRun() {
+  Object.assign(rd, { x: 0, y: 1.6, vx: 0, vy: 0, dist: 0, time: 0, v: MODES[modeName()].v0, shields: 3, rings: 0, inv: 0,
+    flash: 0, shake: 0, nextAt: 40, sparks: [], dead: null, hits: 0, shieldAt: 400 });
+  things.length = 0;
+}
+const things = [];   // obstacles and rings: {kind, z (world), rects:[{x0,x1,y0,y1}], ...}
+
+function spawn() {
+  const m = MODES[modeName()], d = clamp(rd.time / m.ramp, 0, 1), R = Math.random;
+  const z = rd.dist + SPAWN, add = (kind, rects, extra) => things.push(Object.assign({ kind, z, rects, hit: false }, extra || {}));
+  const full = (x0, x1) => ({ x0, x1, y0: 0, y1: 14 });
+  // what can come: easy ones first, more kinds as the run goes on
+  const menu = [["pillar", 3], ["low", 2.5], ["beam", 2.5]];
+  if (rd.time > 12 || !game.starter) menu.push(["half", 2]);
+  if (rd.time > 20) menu.push(["window", 2 + 2 * d]);
+  if (rd.time > 35 && !game.starter) menu.push(["combo", 1.5 * d + .5], ["drone", 1.5]);
+  if (rd.time > 30 && game.starter) menu.push(["drone", 1]);
+  let pick = R() * menu.reduce((s, e) => s + e[1], 0), kind = menu[0][0];
+  for (const [k, w] of menu) { if ((pick -= w) < 0) { kind = k; break; } }
+  let ring = null;   // a gold ring to grab, placed on the way through
+  if (kind === "pillar") {
+    const free = Math.floor(R() * 3), xs = [-3.6, 0, 3.6];
+    const rects = xs.filter((_, i) => i !== free && (R() < .75 || d > .5)).map(x => full(x - 1.4, x + 1.4));
+    if (!rects.length) rects.push(full(xs[(free + 1) % 3] - 1.4, xs[(free + 1) % 3] + 1.4));
+    add("pillar", rects); ring = [xs[free], 1 + R() * 2.5];
+  } else if (kind === "low") {
+    const h = 1.6 + R() * (1.0 + d * .6);
+    add("low", [{ x0: -WALL, x1: WALL, y0: 0, y1: h }]); ring = [(R() - .5) * 7, h + 1.2];
+  } else if (kind === "beam") {
+    const h = 3.0 + R() * 1.2 - d * .3;
+    add("beam", [{ x0: -WALL, x1: WALL, y0: h, y1: 14 }]); ring = [(R() - .5) * 7, h - 1.25];
+  } else if (kind === "half") {
+    const s = R() < .5 ? -1 : 1, edge = (R() - .5) * 1.5;
+    add("half", [s < 0 ? full(-WALL, edge + .5) : full(edge - .5, WALL)]); ring = [edge - s * 3, 1 + R() * 2.5];
+  } else if (kind === "window") {
+    const hw = 2.2 - d * .3, hx = (R() - .5) * 6, hy = 0.3 + R() * 2.6, hh = 3.2 - d * .2;
+    add("window", [full(-WALL, hx - hw), full(hx + hw, WALL), { x0: hx - hw, x1: hx + hw, y0: 0, y1: hy }, { x0: hx - hw, x1: hx + hw, y0: hy + hh, y1: 14 }]);
+    ring = [hx, hy + hh / 2 - .3];
+  } else if (kind === "combo") {                      // a low wall with a pillar on it: over, and to one side
+    const h = 1.5 + R() * .8, px = (R() - .5) * 6;
+    add("combo", [{ x0: -WALL, x1: WALL, y0: 0, y1: h }, full(px - 1.3, px + 1.3)]);
+  } else {                                            // a drone that drifts from side to side
+    add("drone", [], { cx: (R() - .5) * 6, cy: 0.9 + R() * 3, amp: 1.5 + R() * 2, ph: R() * 7, w: 1.1 + R() * .8, size: .8 });
+  }
+  if (ring && R() < .55) things.push({ kind: "ring", z: z + 0.01, x: clamp(ring[0], -XMAX, XMAX), y: clamp(ring[1], YMIN + .9, YMAX + .9), got: false });
+  const gap = m.gap0 + (m.gap1 - m.gap0) * d;
+  rd.nextAt = rd.dist + rd.v * gap * (0.9 + R() * .35);
+}
+function droneRect(o, t) {
+  const x = o.cx + Math.sin(t * o.w + o.ph) * o.amp, s = o.size;
+  return { x0: x - s, x1: x + s, y0: o.cy - s * .45, y1: o.cy + s * .45 };
+}
+
+// ===================== Physics =====================
+function physics(dt) {
+  const m = MODES[modeName()];
+  rd.time += dt;
+  rd.v = m.v0 + (m.v1 - m.v0) * clamp(rd.time / m.ramp, 0, 1);
+  const ox = rd.x, oy = rd.y;
+  rd.vx += (input.side * 8 - rd.vx) * Math.min(1, dt * 7);
+  rd.vy += (input.rise * 5 - rd.vy) * Math.min(1, dt * 7);
+  rd.x = clamp(rd.x + rd.vx * dt, -XMAX, XMAX); if (Math.abs(rd.x) === XMAX) rd.vx = 0;
+  rd.y = clamp(rd.y + rd.vy * dt, YMIN, YMAX); if (rd.y === YMIN || rd.y === YMAX) rd.vy = 0;
+  const od = rd.dist; rd.dist += rd.v * dt;
+  if (rd.dist >= rd.nextAt) spawn();
+  rd.inv = Math.max(0, rd.inv - dt); rd.flash = Math.max(0, rd.flash - dt * 2); rd.shake = Math.max(0, rd.shake - dt * 2);
+
+  // anything whose front reaches the rider this frame: did we touch it?
+  const me = { x0: rd.x - RIDER_HW, x1: rd.x + RIDER_HW, y0: rd.y - .1, y1: rd.y + RIDER_H };
+  for (const o of things) {
+    if (o.z - od < RZ || o.z - rd.dist > RZ) continue;   // not crossing this frame
+    if (o.kind === "ring") {
+      if (!o.got && Math.abs(o.x - rd.x) < 1.0 && Math.abs(o.y - (rd.y + .9)) < 1.0) {
+        o.got = true; rd.rings++; toast("+25", "good"); beep(1320, .07); setTimeout(() => beep(1760, .09), 70);
+        burst(o.x, o.y, o.z, "#ffd23f", 18);
+      }
+      continue;
+    }
+    const rects = o.kind === "drone" ? [droneRect(o, rd.time)] : o.rects;
+    if (!o.hit && rects.some(r => r.x0 < me.x1 && r.x1 > me.x0 && r.y0 < me.y1 && r.y1 > me.y0)) { o.hit = true; hit(nameOf(o)); }
+  }
+  for (let i = things.length - 1; i >= 0; i--) if (things[i].z - rd.dist < 0.5) things.splice(i, 1);
+  // a shield back every 400 m, up to 3
+  if (rd.dist >= rd.shieldAt) { rd.shieldAt += 400; if (rd.shields < 3) { rd.shields++; toast("Shield +1", "good"); beep(990, .1); } }
+  stepSparks(dt);
+}
+function nameOf(o) { return { pillar: "Hit a pillar!", low: "Hit the wall!", beam: "Hit the beam!", half: "Hit the wall!", window: "Missed the window!", combo: "Crashed!", drone: "Hit a drone!" }[o.kind] || "Hit!"; }
+function hit(why) {
+  if (rd.inv > 0 || game.mode !== "play") return;
+  rd.shields--; rd.hits++; rd.inv = 1.5; rd.flash = 1; rd.shake = 1;
+  burst(rd.x, rd.y + 1, rd.dist + RZ, "#19d3ff", 30);
+  beep(180, .25);
+  if (rd.shields <= 0) return crash(why);
+  toast(why + "\n" + (rd.shields === 1 ? "Last shield!" : rd.shields + " shields left"), "bad");
+}
+function burst(x, y, zw, color, n) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * 7, s = 2 + Math.random() * 7;
+    rd.sparks.push({ x, y, z: zw, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: (Math.random() - .3) * 6, life: .5 + Math.random() * .6, color }); }
+}
+function stepSparks(dt) {
+  for (const p of rd.sparks) { p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy -= 6 * dt; p.life -= dt; }
+  rd.sparks = rd.sparks.filter(p => p.life > 0);
+}
+// out of shields: the board shoots off, the rider tumbles away, then the results
+function crash(why) {
+  game.mode = "dead";
+  rd.dead = { t: 0, why, rot: 0, rs: (Math.random() < .5 ? -1 : 1) * 7, vy: 4, vx: (Math.random() - .5) * 4, bx: rd.x, by: rd.y, bvx: (Math.random() - .5) * 10, bvy: 6, brot: 0 };
+  burst(rd.x, rd.y + 1, rd.dist + RZ, "#ff3fa4", 70); burst(rd.x, rd.y + 1, rd.dist + RZ, "#ffd23f", 40);
+  toast("CRASH!\n" + why, "bad"); beep(300, .15); setTimeout(() => beep(160, .3), 140); setTimeout(() => beep(80, .6), 330);
+}
+function deadTick(dt) {
+  const d = rd.dead; d.t += dt;
+  rd.v *= Math.exp(-1.2 * dt); rd.dist += rd.v * dt;          // the world slows down
+  d.vy -= 9 * dt; rd.y += d.vy * dt; rd.x += d.vx * dt; d.rot += d.rs * dt;
+  if (rd.y < 0) { rd.y = 0; d.vy = Math.abs(d.vy) * .3; d.vx *= .5; d.rs *= .5; }
+  d.bvy -= 9 * dt; d.bx += d.bvx * dt; d.by = Math.max(0, d.by + d.bvy * dt); d.brot += 9 * dt;
+  rd.flash = Math.max(0, rd.flash - dt * 1.5); rd.shake = Math.max(0, rd.shake - dt);
+  stepSparks(dt);
+  if (d.t > 2.6) gameOver();
+}
+const score = () => Math.floor(rd.dist) + rd.rings * 25;
+
+// ===================== Flow: menu -> calibrate -> countdown -> play -> results =====================
+function showOverlay(id) { if (id !== "cam") camStop(); for (const o of ["menu", "calib", "result", "cam"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
+function showMenu() { game.mode = "menu"; showOverlay("menu"); updateMenu(); }
+const bestKey = () => "hoverBest:" + modeName();
+function setMode(starter) { game.starter = starter; store("hoverMode", modeName()); resetRun(); updateMenu(); }
+function updateMenu() {
+  $("bPlayBoard").disabled = $("bCalib").disabled = !(board.connected && board.tilt);
+  if (board.connected && board.tilt && !cal) cal = loadCal();
+  $("calLine").hidden = !(board.connected && board.tilt); $("calLine").textContent = calSummary();
+  $("bConnect").textContent = board.connected ? "Connect a different board" : (board.device ? "Reconnect board" : "Connect board");
+  for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String((b.dataset.mode === "starter") === game.starter));
+  const best = load(bestKey());
+  showHolderPhoto($("mPhoto"), bestKey());
+  $("bestLine").textContent = (game.starter ? "Starter" : "Normal") + (best ? " · best score " + best : " · no score yet");
+  $("sensVal").textContent = "×" + (+$("sens").value).toFixed(1);
+  const fb = $("faceBox"); fb.innerHTML = "";
+  if (face.src) { const i = new Image(); i.src = face.src; i.className = "avatar small"; i.alt = "The rider's face"; fb.append(i); }
+  else { const e = document.createElement("div"); e.className = "avatar small empty"; e.textContent = "?"; fb.append(e); }
+  $("bFace").textContent = face.src ? "📸 New face photo" : "📸 Put your face on the rider";
+  $("bFaceOff").hidden = !face.src;
+}
+function pauseToMenu(why) { if (why) toast(why, "bad"); showMenu(); }
+function playBoard() {
+  game.useBoard = true; audioUnlock();
+  if (!cal) cal = loadCal();
+  if (cal) startCountdown(); else startCalib(() => startCountdown());
+}
+function playKeys() { game.useBoard = false; audioUnlock(); startCountdown(); }
+let countT = 0;
+function startCountdown() { resetRun(); showOverlay(null); game.mode = "countdown"; countT = 3.0; toast("3", ""); beep(520, .12); }
+function gameOver() {
+  game.mode = "over";
+  const s = score(), key = bestKey(), prev = +(load(key) || 0), isBest = s > prev;
+  if (isBest) {
+    store(key, s); dropPhoto(key);
+    if (face.src) { photoMem[key] = face.src; store(photoKey(key), face.src); }   // the rider's face becomes the record photo
+  }
+  $("rTitle").textContent = (isBest ? "New high score!" : "Game over") + (game.starter ? "  (Starter)" : "");
+  const rows = [["Distance", Math.floor(rd.dist) + " m"], ["Gold rings (" + rd.rings + ")", "+" + rd.rings * 25],
+    ["Time", rd.time.toFixed(1) + " s"], ["Score", String(s)]];
+  $("rList").innerHTML = "";
+  rows.forEach(([a, b], i) => {
+    const l = document.createElement("div"), r = document.createElement("div");
+    l.textContent = a; r.textContent = b; r.className = "t";
+    if (i === rows.length - 1) { l.className = "total"; r.className = "t total"; }
+    $("rList").append(l, r);
+  });
+  $("rBest").className = isBest ? "best" : "muted";
+  $("rBest").textContent = isBest ? (prev ? "Beat the old best of " + prev : "First score in this mode") : "Best score: " + prev;
+  game.resultKey = key;
+  $("rCam").hidden = !isBest;
+  showResultPhoto(isBest);
+  showOverlay("result"); $("hud").hidden = false;
+}
+
+// ===================== Drawing =====================
+const cv = $("c"), ctx = cv.getContext("2d");
+let Wpx = 0, Hpx = 0, dpr = 1, camX = 0, camY = 2.6;
+function resize() { dpr = Math.min(devicePixelRatio || 1, 2); Wpx = innerWidth; Hpx = innerHeight; cv.width = Wpx * dpr; cv.height = Hpx * dpr; }
+addEventListener("resize", resize); resize();
+let F = 1, HOR = 0;
+function P(x, y, z) { const k = F / z; return [Wpx / 2 + (x - camX) * k, HOR - (y - camY) * k, k]; }   // world -> screen
+const fog = z => clamp(1.25 - z / SPAWN, 0, 1);
+
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (rd.shake > 0) { const a = rd.shake * rd.shake * 16; ctx.translate((Math.random() - .5) * a, (Math.random() - .5) * a); }
+  F = Math.min(Hpx * 0.85, Wpx * 0.75); HOR = Hpx * 0.34;
+  const tx = (rd.x || 0) * 0.7, ty = 3.0 + (rd.y || 0) * 0.8;
+  camX += (tx - camX) * 0.12; camY += (ty - camY) * 0.12;
+  const T = performance.now() / 1000;
+
+  // sky and the sun
+  const sky = ctx.createLinearGradient(0, 0, 0, HOR); sky.addColorStop(0, "#0c0624"); sky.addColorStop(1, "#4a1470");
+  ctx.fillStyle = sky; ctx.fillRect(-20, -20, Wpx + 40, HOR + 20);
+  const sunR = Math.min(Wpx, Hpx) * 0.16, sx = Wpx / 2 - camX * 4, sy = HOR - sunR * 0.35;
+  const sun = ctx.createLinearGradient(0, sy - sunR, 0, sy + sunR); sun.addColorStop(0, "#ffe46b"); sun.addColorStop(1, "#ff3fa4");
+  ctx.save(); ctx.beginPath(); ctx.rect(-20, -20, Wpx + 40, HOR + 20); ctx.clip();
+  ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(sx, sy, sunR, 0, 7); ctx.fill();
+  ctx.fillStyle = "#2a0c4a"; for (let i = 0; i < 6; i++) ctx.fillRect(sx - sunR, sy + sunR * (0.1 + i * 0.16), sunR * 2, sunR * (0.02 + i * 0.018));
+  ctx.restore();
+  // floor with a moving grid
+  const fl = ctx.createLinearGradient(0, HOR, 0, Hpx); fl.addColorStop(0, "#2a0c4a"); fl.addColorStop(1, "#0b0420");
+  ctx.fillStyle = fl; ctx.fillRect(-20, HOR, Wpx + 40, Hpx - HOR + 20);
+  ctx.lineWidth = 1.5;
+  for (let x = -WALL; x <= WALL + .01; x += 1.75) {
+    const a = P(x, 0, 1.2), b = P(x, 0, SPAWN);
+    ctx.strokeStyle = "rgba(255,63,164,.55)"; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  const off = (rd.dist || 0) % 6;
+  for (let z = 6 - off; z < SPAWN; z += 6) {
+    if (z < 1.2) continue;
+    const a = P(-WALL, 0, z), b = P(WALL, 0, z);
+    ctx.strokeStyle = `rgba(255,63,164,${.6 * fog(z)})`; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  // canyon walls: towers on both sides
+  const seg = 9, first = Math.floor((rd.dist || 0) / seg);
+  for (let i = first + Math.ceil(SPAWN / seg); i >= first; i--) for (const s of [-1, 1]) {
+    const h = 8 + ((i * 73 + (s > 0 ? 29 : 0)) % 17) * 1.6, zw = i * seg - (rd.dist || 0), z0 = Math.max(1.2, zw), z1 = zw + seg * .8;
+    if (z1 < 1.2) continue;
+    drawBox(s < 0 ? -WALL - 6 : WALL + 0.5, s < 0 ? -WALL - 0.5 : WALL + 6, 0, h, z0, z1, "#150730", (i + (s > 0)) % 2 ? "rgba(25,211,255,.35)" : "rgba(255,63,164,.35)", fog(z0) * .9);
+  }
+  // obstacles and rings, far to near; the rider goes in between
+  const list = things.map(o => ({ o, z: o.z - (rd.dist || 0) })).filter(e => e.z > 1.2).sort((a, b) => b.z - a.z);
+  let riderDrawn = false;
+  for (const e of list) {
+    if (!riderDrawn && e.z < RZ) { drawRiderAll(T); riderDrawn = true; }
+    drawThing(e.o, e.z, T);
+  }
+  if (!riderDrawn) drawRiderAll(T);
+  // sparks
+  for (const p of rd.sparks || []) {
+    const z = p.z - rd.dist; if (z < 1) continue;
+    const [x, y, k] = P(p.x, p.y, z);
+    ctx.globalAlpha = clamp(p.life * 2, 0, 1); ctx.fillStyle = p.color; ctx.fillRect(x - k * .06, y - k * .06, k * .12, k * .12);
+  }
+  ctx.globalAlpha = 1;
+  if (rd.flash > 0) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = `rgba(255,40,80,${rd.flash * .35})`; ctx.fillRect(0, 0, Wpx, Hpx); }
+}
+// a box from x0..x1, y0..y1, z0..z1 (z = distance from the camera): the faces we can see, then the front
+function drawBox(x0, x1, y0, y1, z0, z1, fill, edge, alpha) {
+  if (z0 < 1.2) z0 = 1.2; if (z1 <= z0) return;
+  const c = (x, y, z) => P(x, y, z);
+  const f = [c(x0, y0, z0), c(x1, y0, z0), c(x1, y1, z0), c(x0, y1, z0)], b = [c(x0, y0, z1), c(x1, y0, z1), c(x1, y1, z1), c(x0, y1, z1)];
+  const quad = (q, shade) => {
+    ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]); for (let i = 1; i < 4; i++) ctx.lineTo(q[i][0], q[i][1]); ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill(); if (shade) { ctx.fillStyle = shade; ctx.fill(); }
+    ctx.strokeStyle = edge; ctx.stroke();
+  };
+  ctx.globalAlpha = alpha; ctx.lineWidth = 2;
+  if (camY > y1) quad([f[3], f[2], b[2], b[3]], "rgba(255,255,255,.08)");        // top
+  if (camY < y0) quad([f[0], f[1], b[1], b[0]], "rgba(0,0,0,.25)");              // underside
+  if (camX < x0) quad([f[0], f[3], b[3], b[0]], "rgba(0,0,0,.3)");               // left side
+  if (camX > x1) quad([f[1], f[2], b[2], b[1]], "rgba(0,0,0,.3)");               // right side
+  quad(f, null);
+  ctx.globalAlpha = 1;
+}
+const COLORS = { pillar: ["#0f6f8f", "#7ff0ff"], low: ["#b0206e", "#ffd1ec"], beam: ["#b0206e", "#ffd1ec"], half: ["#0f6f8f", "#7ff0ff"],
+  window: ["#6a2bc4", "#e2c8ff"], combo: ["#c25a10", "#ffe0b0"], drone: ["#262035", "#ff4a5d"] };
+function drawThing(o, z, T) {
+  if (o.kind === "ring") {
+    if (o.got) return;
+    const [x, y, k] = P(o.x, o.y, z);
+    ctx.globalAlpha = fog(z); ctx.lineWidth = Math.max(2, k * .2);
+    ctx.strokeStyle = "#ffd23f"; ctx.shadowColor = "#ffd23f"; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.ellipse(x, y, k * .85, k * .85, 0, 0, 7); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.globalAlpha = 1; return;
+  }
+  const [fill, edge] = COLORS[o.kind] || COLORS.pillar, a = fog(z), hitFade = o.hit ? .35 : 1;
+  if (o.kind === "drone") {
+    const r = droneRect(o, rd.time), [x, y, k] = P((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, z);
+    ctx.globalAlpha = a * hitFade;
+    ctx.fillStyle = "#262035"; ctx.strokeStyle = edge; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(x, y, k * o.size, k * o.size * .35, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = Math.sin(T * 12) > 0 ? "#ff4a5d" : "#ffd23f"; ctx.beginPath(); ctx.arc(x, y, k * .14, 0, 7); ctx.fill();   // blinking eye
+    ctx.strokeStyle = "rgba(255,255,255,.5)";
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(x + s * k * o.size, y - k * .3, k * .45, k * .08, 0, 0, 7); ctx.stroke(); }   // rotors
+    ctx.globalAlpha = 1; return;
+  }
+  ctx.shadowColor = edge; ctx.shadowBlur = 10;
+  for (const r of o.rects) drawBox(r.x0, r.x1, r.y0, Math.min(r.y1, 14), z, z + .8, fill, edge, a * hitFade * .92);
+  ctx.shadowBlur = 0;
+}
+function drawRiderAll(T) {
+  // shadow on the floor
+  const sh = P(rd.x, 0, RZ), hgt = rd.y;
+  ctx.fillStyle = `rgba(0,0,0,${clamp(.5 - hgt * .07, .12, .5)})`;
+  ctx.beginPath(); ctx.ellipse(sh[0], sh[1], sh[2] * (.9 + hgt * .05), sh[2] * .25, 0, 0, 7); ctx.fill();
+  if (rd.dead) {
+    const d = rd.dead, [bx, by, bk] = P(d.bx, d.by, RZ + d.t * 4);           // the board flying off
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(d.brot); drawBoard(bk, T, .4); ctx.restore();
+    const [x, y, k] = P(rd.x, rd.y, RZ); ctx.save(); ctx.translate(x, y); ctx.rotate(d.rot); drawBody(k, T, true); ctx.restore();
+    return;
+  }
+  if (rd.inv > 0 && Math.floor(rd.inv * 10) % 2) return;    // blinking right after a hit
+  const [x, y, k] = P(rd.x, rd.y, RZ);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(clamp(rd.vx / 8, -1, 1) * .35);
+  drawBoard(k, T, 1); drawBody(k, T, false);
+  ctx.restore();
+}
+function drawBoard(k, T, glow) {
+  const g = ctx.createRadialGradient(0, k * .15, 0, 0, k * .15, k * 1.1);
+  g.addColorStop(0, `rgba(25,211,255,${.55 * glow})`); g.addColorStop(1, "rgba(25,211,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, k * .2, k * 1.1, k * .45, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#15102a"; ctx.strokeStyle = "#19d3ff"; ctx.lineWidth = Math.max(2, k * .05);
+  ctx.beginPath(); ctx.ellipse(0, 0, k * .8, k * .2, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ff3fa4"; ctx.fillRect(-k * .55, -k * .02, k * 1.1, k * .04);
+  for (const s of [-1, 1]) {                                    // thrusters
+    const fl = .7 + .3 * Math.sin(T * 40 + s);
+    ctx.fillStyle = `rgba(255,255,255,${.9 * glow})`; ctx.beginPath(); ctx.ellipse(s * k * .45, k * .17, k * .12 * fl, k * .06 * fl, 0, 0, 7); ctx.fill();
+  }
+}
+function drawBody(k, T, tumbling) {
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#1f2a6b"; ctx.lineWidth = Math.max(3, k * .17);          // legs, knees a bit bent
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * k * .25, -k * .05); ctx.lineTo(s * k * .3, -k * .45); ctx.lineTo(s * k * .17, -k * .9); ctx.stroke(); }
+  ctx.fillStyle = "#ff6a3d"; ctx.beginPath(); ctx.roundRect(-k * .3, -k * 1.5, k * .6, k * .66, k * .14); ctx.fill();   // jacket, from behind
+  ctx.fillStyle = "#c94a26"; ctx.fillRect(-k * .03, -k * 1.45, k * .06, k * .55);                                       // seam
+  ctx.strokeStyle = "#ff6a3d"; ctx.lineWidth = Math.max(3, k * .13);          // arms out for balance
+  const sway = tumbling ? Math.sin(T * 20) * k * .3 : Math.sin(T * 3) * k * .04 - clamp(rd.vy / 5, -1, 1) * k * .12;
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * k * .27, -k * 1.38); ctx.lineTo(s * k * .62, -k * 1.15 + s * sway); ctx.lineTo(s * k * .85, -k * 1.2 + s * sway); ctx.stroke(); }
+  // head: the player's face if there is one (a big bobble-head looking back at you), else a helmet
+  const hr = k * (face.img ? .34 : .25), hy = -k * 1.5 - hr * .85;
+  if (face.img) {
+    ctx.save(); ctx.beginPath(); ctx.arc(0, hy, hr, 0, 7); ctx.clip();
+    ctx.drawImage(face.img, -hr, hy - hr, hr * 2, hr * 2); ctx.restore();
+    ctx.strokeStyle = "#19d3ff"; ctx.lineWidth = Math.max(2, k * .05); ctx.beginPath(); ctx.arc(0, hy, hr, 0, 7); ctx.stroke();
+  } else {
+    ctx.fillStyle = "#15102a"; ctx.beginPath(); ctx.arc(0, hy, hr, 0, 7); ctx.fill();
+    ctx.fillStyle = "#19d3ff"; ctx.fillRect(-k * .03, hy - hr, k * .06, hr * 2);
+  }
+}
+
+// ===================== HUD, toasts, sound =====================
+let toastTimer = 0;
+function toast(text, kind) { const t = $("toast"); t.textContent = text; t.className = "toast on " + (kind || ""); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 1300); }
+function hud() {
+  $("hScore").textContent = score();
+  $("hDist").textContent = Math.floor(rd.dist) + " m" + (rd.rings ? "  ·  rings " + rd.rings : "");
+  $("hShields").textContent = "◆".repeat(Math.max(0, rd.shields)) + "◇".repeat(Math.max(0, 3 - rd.shields));
+  $("hSpeed").textContent = Math.round(rd.v * 3.6) + " km/h";
+}
+let audio = null;
+function audioUnlock() { try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {} }
+function beep(f, d) {
+  if (!audio) return;
+  try { const o = audio.createOscillator(), g = audio.createGain(); o.type = "triangle"; o.frequency.value = f;
+    g.gain.setValueAtTime(.0001, audio.currentTime); g.gain.exponentialRampToValueAtTime(.2, audio.currentTime + .01);
+    g.gain.exponentialRampToValueAtTime(.0001, audio.currentTime + d); o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + d + .02); } catch (e) {}
+}
+
+// ===================== Photos: the rider's face, and the record holder =====================
+// Both are taken with the front camera, cut to a square, shrunk to 320 px and kept in this browser
+// only (never uploaded). The face goes on the rider's head; after a new high score it also becomes
+// the record holder photo (or take a new one).
+const face = { src: null, img: null };
+function setFace(src) {
+  face.src = src || null; face.img = null;
+  if (src) { const i = new Image(); i.onload = () => { face.img = i; }; i.src = src; }
+}
+const photoMem = {};
+function photoKey(key) { return key + ":photo"; }
+function getPhoto(key) { return photoMem[key] || load(photoKey(key)); }
+function dropPhoto(key) { delete photoMem[key]; forget(photoKey(key)); }
+function showHolderPhoto(img, key) { const p = getPhoto(key); img.hidden = !p; if (p) img.src = p; }
+function showResultPhoto(isBest) {
+  const p = getPhoto(game.resultKey);
+  $("rHolder").hidden = !p;
+  if (p) { $("rPhoto").src = p; $("rHolderText").textContent = isBest ? "The new record holder!" : "Record holder – can you beat them?"; }
+  $("rCam").textContent = p ? "📸 Take a new photo" : "📸 Photo of the new record holder";
+}
+let camStream = null, camTimer = 0, camPhoto = null, camFor = "face";
+async function camOpen(purpose) {
+  camFor = purpose;
+  $("camTitle").textContent = purpose === "face" ? "Your face on the rider" : "New record holder!";
+  showOverlay("cam");
+  camPhoto = null; $("camStill").hidden = true; $("camVideo").hidden = false; $("camCount").textContent = "";
+  $("camTake").hidden = false; $("camTake").disabled = true; $("camSave").hidden = $("camRetake").hidden = true;
+  $("camMsg").textContent = "Starting the camera…";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("camMsg").textContent = "This browser can't use the camera here."; return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 720 }, height: { ideal: 720 } }, audio: false });
+    if ($("cam").hidden) return camStop();
+    $("camVideo").srcObject = camStream; await $("camVideo").play();
+    $("camTake").disabled = false;
+    $("camMsg").textContent = "Fit your face in the circle and tap Take photo (3-2-1). The photo stays on this device only.";
+  } catch (e) {
+    $("camMsg").textContent = e && e.name === "NotAllowedError" ? "Camera permission was refused. Allow the camera for this page in Chrome's site settings, then try again." : "Couldn't start the camera: " + (e.message || e);
+  }
+}
+function camStop() {
+  clearInterval(camTimer); camTimer = 0;
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  if ($("camVideo")) $("camVideo").srcObject = null;
+}
+function camTake() {
+  if (!camStream || camTimer) return;
+  $("camTake").disabled = true;
+  let n = 3; $("camCount").textContent = n; beep(520, .1);
+  camTimer = setInterval(() => {
+    n--;
+    if (n > 0) { $("camCount").textContent = n; beep(520, .1); return; }
+    clearInterval(camTimer); camTimer = 0; $("camCount").textContent = "";
+    const v = $("camVideo"), side = Math.min(v.videoWidth, v.videoHeight), c = document.createElement("canvas");
+    c.width = c.height = 320;
+    const g = c.getContext("2d");
+    g.translate(320, 0); g.scale(-1, 1);
+    g.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, 320, 320);
+    camPhoto = c.toDataURL("image/jpeg", 0.8);
+    $("camStill").src = camPhoto; $("camStill").hidden = false; $("camVideo").hidden = true;
+    $("camWrap").classList.remove("flash"); void $("camWrap").offsetWidth; $("camWrap").classList.add("flash");
+    beep(1200, .08);
+    $("camTake").hidden = true; $("camSave").hidden = $("camRetake").hidden = false;
+    $("camMsg").textContent = "Happy with it?";
+  }, 1000);
+}
+function camRetake() {
+  camPhoto = null; $("camStill").hidden = true; $("camVideo").hidden = false;
+  $("camTake").hidden = false; $("camTake").disabled = false; $("camSave").hidden = $("camRetake").hidden = true;
+  $("camMsg").textContent = "Fit your face in the circle and tap Take photo.";
+}
+function camSave() {
+  if (!camPhoto) return;
+  if (camFor === "face") { store("hoverFace", camPhoto); setFace(camPhoto); showMenu(); toast("Looking good!", "good"); }
+  else { photoMem[game.resultKey] = camPhoto; store(photoKey(game.resultKey), camPhoto); showOverlay("result"); showResultPhoto(true); toast("Saved", "good"); }
+}
+function camLeave() { if (camFor === "face") showMenu(); else showOverlay("result"); }
+
+// ===================== Main loop =====================
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  readInput(dt);
+  if (game.mode === "calib") calTick(dt);
+  else if (game.mode === "countdown") {
+    const before = Math.ceil(countT); countT -= dt; const after = Math.ceil(countT);
+    if (countT <= 0) { game.mode = "play"; toast("GO!", "good"); beep(1040, .25); }
+    else if (after !== before) { toast(String(after), ""); beep(520, .12); }
+  } else if (game.mode === "play") physics(dt);
+  else if (game.mode === "dead") deadTick(dt);
+  if (game.mode === "play" || game.mode === "countdown" || game.mode === "dead" || game.mode === "over") hud();
+  if (game.useBoard && game.mode === "play" && board.connected && now - board.lastAt > 1500) pauseToMenu("No tilt data from the board");
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// ===================== Wiring up =====================
+for (const b of document.querySelectorAll(".modes button")) b.onclick = () => setMode(b.dataset.mode === "starter");
+$("bConnect").onclick = connectBoard;
+$("bPlayBoard").onclick = playBoard;
+$("bCalib").onclick = () => { game.useBoard = true; audioUnlock(); startCalib(() => { showMenu(); toast("Calibrated", "good"); }); };
+$("bPlayKeys").onclick = playKeys;
+$("bFace").onclick = () => { audioUnlock(); camOpen("face"); };
+$("bFaceOff").onclick = () => { forget("hoverFace"); setFace(null); updateMenu(); };
+$("sens").oninput = () => { store("hoverSens", $("sens").value); updateMenu(); };
+$("bFull").onclick = () => { const d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || (() => {})).call(d); };
+$("cRedo").onclick = () => startCalib(calib.onDone);
+$("cCancel").onclick = showMenu;
+$("rAgain").onclick = () => game.useBoard ? playBoard() : playKeys();
+$("rMenu").onclick = showMenu;
+$("rCam").onclick = () => camOpen("record");
+$("camTake").onclick = camTake;
+$("camRetake").onclick = camRetake;
+$("camSave").onclick = camSave;
+$("camSkip").onclick = camLeave;
+if (load("hoverSens")) $("sens").value = load("hoverSens");
+setFace(load("hoverFace"));
+setMode(game.starter); showMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
