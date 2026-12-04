@@ -25,6 +25,8 @@ canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
 .hud .big { font: 700 2rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
 .hud .small { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .shields { font-size: 1.3rem; letter-spacing: 2px; }
+.progress { height: 6px; width: 150px; background: var(--line); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
 
 .toast { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); font: 800 clamp(1.6rem, 6vw, 3rem)/1.1 var(--font);
   text-align: center; color: #fff; text-shadow: 0 3px 14px rgba(0,0,0,.6); pointer-events: none; opacity: 0; transition: opacity .25s; white-space: pre-line; }
@@ -90,6 +92,8 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
   <div class="box">
     <div class="big" id="hScore">0</div>
     <div class="small" id="hDist">0 m</div>
+    <div class="small" id="hStage">Stage 1</div>
+    <div class="progress"><i id="hProg"></i></div>
   </div>
   <div class="box" style="text-align:right">
     <div class="shields" id="hShields" aria-label="Shields"></div>
@@ -104,7 +108,8 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     <h1>Balance <span>Hover</span></h1>
     <p class="muted">Ride the hoverboard and dodge everything coming at you. Lean left and right to slide,
       lean back to rise, lean forward to sink. Go over low walls, under beams, through the windows, and grab the gold rings.
-      You have 3 shields; every hit costs one.</p>
+      You have 3 shields; every hit costs one.
+      Each stage is 2000 points, and every 500 m it gets 25% faster. Clear a stage to refill your shields.</p>
     <div class="modes" role="group" aria-label="Mode">
       <button type="button" data-mode="starter">Starter<small>slower · rim touches don't count</small></button>
       <button type="button" data-mode="normal">Normal<small>faster · rim touch = hit</small></button>
@@ -372,30 +377,40 @@ function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
 const XMAX = 5, YMIN = 0.4, YMAX = 4.6;      // where the rider's board can go
 const RIDER_H = 1.75, RIDER_HW = 0.55;       // rider's body above the board, half width
 const RZ = 7, SPAWN = 140, WALL = 7;         // rider distance, how far ahead things appear, canyon half width
+// Stages: each one is STAGE_POINTS points (metres + 25 per ring). Inside a stage the speed goes up 25%
+// every 500 m; a new stage starts back at its own start speed, 10% faster than the stage before.
+// gap = seconds between obstacles, from gap0 (easy) to gap1 (hard).
+const STAGE_POINTS = 2000, SPEEDUP_EVERY = 500, SPEEDUP = 1.25, STAGE_UP = 1.1, BREAK = 3;
 const MODES = {
-  starter: { v0: 13, v1: 22, ramp: 120, gap0: 2.6, gap1: 1.8 },   // speed m/s from v0 to v1 over `ramp` seconds; gap = seconds between obstacles
-  normal:  { v0: 17, v1: 32, ramp: 120, gap0: 2.0, gap1: 1.15 }
+  starter: { v0: 13, gap0: 2.6, gap1: 1.8 },
+  normal:  { v0: 17, gap0: 2.0, gap1: 1.15 }
 };
+const stageV0 = () => MODES[modeName()].v0 * Math.pow(STAGE_UP, rd.stage - 1);
+const stageDist = () => rd.dist - rd.sDist;
+const stagePoints = () => score() - rd.sBase;
 const game = { mode: "menu", useBoard: false, starter: load("hoverMode") !== "normal" };
 const modeName = () => game.starter ? "starter" : "normal";
 const rd = {};   // the rider and the run
 function resetRun() {
   Object.assign(rd, { x: 0, y: 1.6, vx: 0, vy: 0, dist: 0, time: 0, v: MODES[modeName()].v0, shields: 3, rings: 0, inv: 0,
-    flash: 0, shake: 0, nextAt: 40, sparks: [], dead: null, hits: 0, shieldAt: 400 });
+    flash: 0, shake: 0, nextAt: 40, sparks: [], dead: null, hits: 0, shieldAt: 400,
+    stage: 1, sDist: 0, sBase: 0, sTime: 0, step: 0, brk: 0 });
   things.length = 0;
 }
 const things = [];   // obstacles and rings: {kind, z (world), rects:[{x0,x1,y0,y1}], ...}
 
 function spawn() {
-  const m = MODES[modeName()], d = clamp(rd.time / m.ramp, 0, 1), R = Math.random;
+  // difficulty 0..1: grows through each stage, and each stage starts harder than the last
+  const m = MODES[modeName()], d = clamp((rd.stage - 1) * .3 + rd.sTime / 90 * .5, 0, 1), R = Math.random;
+  const t = rd.stage > 1 ? 999 : rd.sTime;           // from stage 2 on, every kind of obstacle can come
   const z = rd.dist + SPAWN, add = (kind, rects, extra) => things.push(Object.assign({ kind, z, rects, hit: false }, extra || {}));
   const full = (x0, x1) => ({ x0, x1, y0: 0, y1: 14 });
   // what can come: easy ones first, more kinds as the run goes on
   const menu = [["pillar", 3], ["low", 2.5], ["beam", 2.5]];
-  if (rd.time > 12 || !game.starter) menu.push(["half", 2]);
-  if (rd.time > 20) menu.push(["window", 2 + 2 * d]);
-  if (rd.time > 35 && !game.starter) menu.push(["combo", 1.5 * d + .5], ["drone", 1.5]);
-  if (rd.time > 30 && game.starter) menu.push(["drone", 1]);
+  if (t > 12 || !game.starter) menu.push(["half", 2]);
+  if (t > 20) menu.push(["window", 2 + 2 * d]);
+  if (t > 35 && !game.starter) menu.push(["combo", 1.5 * d + .5], ["drone", 1.5]);
+  if (t > 30 && game.starter) menu.push(["drone", 1]);
   let pick = R() * menu.reduce((s, e) => s + e[1], 0), kind = menu[0][0];
   for (const [k, w] of menu) { if ((pick -= w) < 0) { kind = k; break; } }
   let ring = null;   // a gold ring to grab, placed on the way through
@@ -436,10 +451,14 @@ function droneRect(o, t) {
 
 // ===================== Physics =====================
 function physics(dt) {
-  const m = MODES[modeName()];
-  rd.time += dt;
-  rd.v = m.v0 + (m.v1 - m.v0) * clamp(rd.time / m.ramp, 0, 1);
-  const ox = rd.x, oy = rd.y;
+  rd.time += dt; rd.sTime += dt;
+  // speed: +25% every 500 m of this stage (eased in over about a second)
+  const step = Math.floor(stageDist() / SPEEDUP_EVERY);
+  if (step > rd.step) { rd.step = step; toast("Faster!  ×" + SPEEDUP, "good"); beep(700, .08); setTimeout(() => beep(1000, .12), 90); }
+  const vTarget = stageV0() * Math.pow(SPEEDUP, rd.step);
+  rd.v += (vTarget - rd.v) * Math.min(1, dt * 2);
+  if (rd.brk > 0) { rd.brk -= dt; rd.nextAt = Math.max(rd.nextAt, rd.dist + 1); }   // clear road between stages
+  if (stagePoints() >= STAGE_POINTS) stageClear();
   rd.vx += (input.side * 8 - rd.vx) * Math.min(1, dt * 7);
   rd.vy += (input.rise * 5 - rd.vy) * Math.min(1, dt * 7);
   rd.x = clamp(rd.x + rd.vx * dt, -XMAX, XMAX); if (Math.abs(rd.x) === XMAX) rd.vx = 0;
@@ -466,6 +485,19 @@ function physics(dt) {
   // a shield back every 400 m, up to 3
   if (rd.dist >= rd.shieldAt) { rd.shieldAt += 400; if (rd.shields < 3) { rd.shields++; toast("Shield +1", "good"); beep(990, .1); } }
   stepSparks(dt);
+}
+// Stage done: the road ahead is swept clear, shields refill, a short break, then the next stage
+// starts at its own (10% higher) start speed.
+function stageClear() {
+  const done = rd.stage;
+  rd.stage++; rd.sDist = rd.dist; rd.sBase = score(); rd.sTime = 0; rd.step = 0; rd.brk = BREAK;
+  for (const o of things) if (o.z - rd.dist > RZ) { burst(o.kind === "ring" ? o.x : rd.x, o.kind === "ring" ? o.y : 2.5, o.z, "#7ff0ff", 8); o.gone = true; }
+  for (let i = things.length - 1; i >= 0; i--) if (things[i].gone) things.splice(i, 1);
+  rd.nextAt = rd.dist + rd.v * BREAK;
+  rd.shields = 3; rd.shieldAt = rd.dist + 400;
+  burst(rd.x, rd.y + 1, rd.dist + RZ + 3, "#ffd23f", 60);
+  toast("STAGE " + done + " CLEAR!\nStage " + rd.stage + " next", "good");
+  beep(880, .1); setTimeout(() => beep(1100, .1), 120); setTimeout(() => beep(1320, .25), 240);
 }
 function nameOf(o) { return { pillar: "Hit a pillar!", low: "Hit the wall!", beam: "Hit the beam!", half: "Hit the wall!", window: "Missed the window!", combo: "Crashed!", drone: "Hit a drone!" }[o.kind] || "Hit!"; }
 function hit(why) {
@@ -546,7 +578,8 @@ function gameOver() {
     if (face.src) { photoMem[key] = face.src; store(photoKey(key), face.src); }   // the rider's face becomes the record photo
   }
   $("rTitle").textContent = (isBest ? "New high score!" : "Game over") + (game.starter ? "  (Starter)" : "");
-  const rows = [["Distance", Math.floor(rd.dist) + " m"], ["Gold rings (" + rd.rings + ")", "+" + rd.rings * 25],
+  const rows = [["Stage reached", rd.stage + "  (" + (rd.stage - 1) + " cleared)"],
+    ["Distance", Math.floor(rd.dist) + " m"], ["Gold rings (" + rd.rings + ")", "+" + rd.rings * 25],
     ["Time", rd.time.toFixed(1) + " s"], ["Score", String(s)]];
   $("rList").innerHTML = "";
   rows.forEach(([a, b], i) => {
@@ -727,6 +760,8 @@ function toast(text, kind) { const t = $("toast"); t.textContent = text; t.class
 function hud() {
   $("hScore").textContent = score();
   $("hDist").textContent = Math.floor(rd.dist) + " m" + (rd.rings ? "  ·  rings " + rd.rings : "");
+  $("hStage").textContent = "Stage " + rd.stage + "  ·  " + Math.min(STAGE_POINTS, Math.max(0, stagePoints())) + " / " + STAGE_POINTS;
+  $("hProg").style.width = clamp(stagePoints() / STAGE_POINTS * 100, 0, 100) + "%";
   $("hShields").textContent = "◆".repeat(Math.max(0, rd.shields)) + "◇".repeat(Math.max(0, 3 - rd.shields));
   $("hSpeed").textContent = Math.round(rd.v * 3.6) + " km/h";
 }
