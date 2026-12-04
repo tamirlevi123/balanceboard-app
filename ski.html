@@ -70,6 +70,17 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
 .results .t { font-family: var(--mono); text-align: right; }
 .results .total { font-weight: 800; font-size: 1.3rem; border-top: 1px solid var(--line); padding-top: 6px; }
 .best { color: var(--ok); font-weight: 700; }
+/* record holder photo */
+.holder { display: flex; gap: 12px; align-items: center; }
+.holder[hidden] { display: none; }
+.avatar { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; border: 3px solid var(--ok); flex: none; background: #000; }
+.avatar.small { width: 42px; height: 42px; border-width: 2px; }
+.camwrap { position: relative; aspect-ratio: 1; width: min(320px, 100%); justify-self: center; border-radius: 18px; overflow: hidden; background: #000; }
+.camwrap video, .camwrap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.camwrap video { transform: scaleX(-1); }                 /* like a mirror */
+.camwrap .count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 5rem var(--font); color: #fff; text-shadow: 0 4px 18px rgba(0,0,0,.6); pointer-events: none; }
+.flash { animation: flash .35s ease-out; }
+@keyframes flash { from { box-shadow: inset 0 0 0 999px #fff; } to { box-shadow: inset 0 0 0 999px transparent; } }
 /* Starter / Normal switch */
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: rgba(255,255,255,.06); border-radius: 14px; padding: 5px; }
 .modes button { background: transparent; color: var(--fg); padding: 10px 8px; border-radius: 10px; }
@@ -121,7 +132,7 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
       <span><b>Skier faces me</b> (flip left/right)<br>For playing facing the TV: lean right and the skier turns to its own right, which is left on the screen.</span>
     </label>
     <p class="keys">Keyboard: <kbd>←</kbd> <kbd>→</kbd> steer, <kbd>↑</kbd> tuck, <kbd>↓</kbd> brake, hold <kbd>Q</kbd>/<kbd>E</kbd> in the air to spin, <kbd>Esc</kbd> menu.</p>
-    <p class="muted" id="bestLine"></p>
+    <div class="holder"><img id="mPhoto" class="avatar small" alt="Record holder" hidden><p class="muted" id="bestLine"></p></div>
     <div class="row">
       <button id="bNewCourse" class="ghost" type="button">New course</button>
       <button id="bFull" class="ghost" type="button">Full screen</button>
@@ -150,12 +161,33 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
   </div>
 </div>
 
+<!-- camera: photo of a new record holder -->
+<div class="overlay" id="cam" hidden>
+  <div class="panel">
+    <h2>New record holder!</h2>
+    <div class="camwrap" id="camWrap">
+      <video id="camVideo" playsinline muted></video>
+      <img id="camStill" alt="The photo" hidden>
+      <div class="count" id="camCount"></div>
+    </div>
+    <p class="muted" id="camMsg">Look at the camera. The photo stays on this device only.</p>
+    <div class="row">
+      <button id="camTake" type="button">Take photo</button>
+      <button id="camSave" type="button" hidden>Use this photo</button>
+      <button id="camRetake" class="ghost" type="button" hidden>Retake</button>
+    </div>
+    <button id="camSkip" class="ghost" type="button">Skip</button>
+  </div>
+</div>
+
 <!-- results -->
 <div class="overlay" id="result" hidden>
   <div class="panel">
     <h2 id="rTitle">Finish!</h2>
     <div class="results" id="rList"></div>
+    <div class="holder" id="rHolder" hidden><img id="rPhoto" class="avatar" alt="Photo of the record holder"><p class="muted" id="rHolderText">Record holder</p></div>
     <p id="rBest"></p>
+    <button id="rCam" type="button" hidden>📸 Photo of the new record holder</button>
     <div class="row">
       <button id="rAgain" type="button">Ski again</button>
       <button id="rMenu" class="ghost" type="button">Menu</button>
@@ -171,8 +203,10 @@ const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";  // phone -> board (write)
 const $ = id => document.getElementById(id);
 const board = { device: null, rx: null, connected: false, tilt: null, yaw: 0, hasYaw: false, lastAt: 0 };
 
-function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+const mem = {};        // fallback when the browser blocks storage (or it is full)
+function store(k, v) { mem[k] = String(v); try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { let v = null; try { v = localStorage.getItem(k); } catch (e) {} return v !== null ? v : (k in mem ? mem[k] : null); }
+function forget(k) { delete mem[k]; try { localStorage.removeItem(k); } catch (e) {} }
 function showErr(m) { $("err").textContent = m; $("err").hidden = !m; }
 
 async function connectBoard() {
@@ -500,7 +534,7 @@ function wipeout(why) {
 }
 
 // ===================== Flow: menu -> calibrate -> countdown -> race -> results =====================
-function showOverlay(id) { for (const o of ["menu", "calib", "result"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
+function showOverlay(id) { if (id !== "cam") camStop(); for (const o of ["menu", "calib", "result", "cam"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
 function showMenu() { game.mode = "menu"; showOverlay("menu"); updateMenu(); }
 function updateMenu() {
   $("bPlayBoard").disabled = $("bCalib").disabled = !(board.connected && board.tilt);
@@ -509,6 +543,7 @@ function updateMenu() {
   $("bConnect").textContent = board.connected ? "Connect a different board" : (board.device ? "Reconnect board" : "Connect board");
   for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String((b.dataset.mode === "starter") === game.starter));
   const best = load(bestKey());
+  showHolderPhoto($("mPhoto"), bestKey());
   $("bestLine").textContent = (game.starter ? "Starter" : "Normal") + " · course #" + game.seed + (best ? " · best " + (+best).toFixed(2) + " s" : "");
   $("gateW").value = gateWidth(); $("gateVal").textContent = gateWidth() + " m (" + (game.starter ? "Starter" : "Normal") + ")";
   $("sensVal").textContent = "×" + (+$("sens").value).toFixed(1);
@@ -530,7 +565,7 @@ function finish() {
   game.mode = "finish";
   const total = sk.time + sk.penalty - sk.bonus;
   const key = bestKey(), prev = +(load(key) || 0), isBest = !prev || total < prev;
-  if (isBest) store(key, total.toFixed(2));
+  if (isBest) { store(key, total.toFixed(2)); dropPhoto(key); }      // the old holder's photo goes with the old record
   $("rTitle").textContent = (isBest ? "New best time!" : "Finish!") + (game.starter ? "  (Starter)" : "");
   const rows = [["Ski time", sk.time.toFixed(2) + " s"],
     ["Missed gates (" + sk.missed + ")", "+" + sk.penalty.toFixed(1) + " s"],
@@ -545,6 +580,9 @@ function finish() {
   });
   $("rBest").className = isBest ? "best" : "muted";
   $("rBest").textContent = isBest ? (prev ? "Beat your old best of " + prev.toFixed(2) + " s" : "First run on this course") : "Best on this course: " + prev.toFixed(2) + " s";
+  game.resultKey = key;
+  $("rCam").hidden = !isBest;
+  showResultPhoto(isBest);
   showOverlay("result"); $("hud").hidden = false;
   beep(660, .1); setTimeout(() => beep(990, .18), 120);
 }
@@ -694,6 +732,73 @@ function beep(f, d) {
     g.gain.exponentialRampToValueAtTime(.0001, audio.currentTime + d); o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + d + .02); } catch (e) {}
 }
 
+// ===================== Record holder photo =====================
+// After a new best time the player can take a photo with the front camera. It is cut to a square,
+// shrunk to 320 px and kept in this browser's storage next to the best time (never uploaded).
+const photoMem = {};   // also kept in memory, for browsers that block storage
+function photoKey(key) { return key + ":photo"; }
+function getPhoto(key) { return photoMem[key] || load(photoKey(key)); }
+function dropPhoto(key) { delete photoMem[key]; forget(photoKey(key)); }
+function showHolderPhoto(img, key) { const p = getPhoto(key); img.hidden = !p; if (p) img.src = p; }
+function showResultPhoto(isBest) {
+  const p = getPhoto(game.resultKey);
+  $("rHolder").hidden = !p;
+  if (p) { $("rPhoto").src = p; $("rHolderText").textContent = isBest ? "The new record holder!" : "Record holder – can you beat them?"; }
+  $("rCam").textContent = p ? "📸 Take the photo again" : "📸 Photo of the new record holder";
+}
+let camStream = null, camTimer = 0, camPhoto = null;
+async function camOpen() {
+  showOverlay("cam");
+  camPhoto = null; $("camStill").hidden = true; $("camVideo").hidden = false; $("camCount").textContent = "";
+  $("camTake").hidden = false; $("camTake").disabled = true; $("camSave").hidden = $("camRetake").hidden = true;
+  $("camMsg").textContent = "Starting the camera…";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("camMsg").textContent = "This browser can't use the camera here."; return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 720 }, height: { ideal: 720 } }, audio: false });
+    if ($("cam").hidden) return camStop();       // closed while asking
+    $("camVideo").srcObject = camStream; await $("camVideo").play();
+    $("camTake").disabled = false;
+    $("camMsg").textContent = "Look at the camera and tap Take photo (3-2-1). The photo stays on this device only.";
+  } catch (e) {
+    $("camMsg").textContent = e && e.name === "NotAllowedError" ? "Camera permission was refused. Allow the camera for this page in Chrome's site settings, then try again." : "Couldn't start the camera: " + (e.message || e);
+  }
+}
+function camStop() {
+  clearInterval(camTimer); camTimer = 0;
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  if ($("camVideo")) $("camVideo").srcObject = null;
+}
+function camTake() {
+  if (!camStream || camTimer) return;
+  $("camTake").disabled = true;
+  let n = 3; $("camCount").textContent = n; beep(520, .1);
+  camTimer = setInterval(() => {
+    n--;
+    if (n > 0) { $("camCount").textContent = n; beep(520, .1); return; }
+    clearInterval(camTimer); camTimer = 0; $("camCount").textContent = "";
+    const v = $("camVideo"), side = Math.min(v.videoWidth, v.videoHeight), c = document.createElement("canvas");
+    c.width = c.height = 320;
+    const g = c.getContext("2d");
+    g.translate(320, 0); g.scale(-1, 1);              // same mirror image as the preview
+    g.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, 320, 320);
+    camPhoto = c.toDataURL("image/jpeg", 0.8);
+    $("camStill").src = camPhoto; $("camStill").hidden = false; $("camVideo").hidden = true;
+    $("camWrap").classList.remove("flash"); void $("camWrap").offsetWidth; $("camWrap").classList.add("flash");
+    beep(1200, .08);
+    $("camTake").hidden = true; $("camSave").hidden = $("camRetake").hidden = false;
+    $("camMsg").textContent = "Happy with it?";
+  }, 1000);
+}
+function camRetake() {
+  camPhoto = null; $("camStill").hidden = true; $("camVideo").hidden = false;
+  $("camTake").hidden = false; $("camTake").disabled = false; $("camSave").hidden = $("camRetake").hidden = true;
+  $("camMsg").textContent = "Look at the camera and tap Take photo.";
+}
+function camSave() {
+  if (!camPhoto) return;
+  photoMem[game.resultKey] = camPhoto; store(photoKey(game.resultKey), camPhoto);
+  showOverlay("result"); showResultPhoto(true); toast("Saved", "good");
+}
 // ===================== Main loop =====================
 let lastT = performance.now();
 function frame(now) {
@@ -725,6 +830,11 @@ $("cRedo").onclick = () => startCalib(calib.onDone);
 $("cCancel").onclick = showMenu;
 $("rAgain").onclick = () => game.useBoard ? playBoard() : playKeys();
 $("rMenu").onclick = showMenu;
+$("rCam").onclick = camOpen;
+$("camTake").onclick = camTake;
+$("camRetake").onclick = camRetake;
+$("camSave").onclick = camSave;
+$("camSkip").onclick = () => showOverlay("result");
 if (load("skiSens")) $("sens").value = load("skiSens");
 if (load("skiFlip")) $("flip").checked = load("skiFlip") === "1";
 $("flip").onchange = () => store("skiFlip", $("flip").checked ? "1" : "0");
