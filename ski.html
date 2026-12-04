@@ -107,7 +107,9 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     <button id="bConnect" type="button">Connect board</button>
     <div class="row">
       <button id="bPlayBoard" type="button" disabled>Ski with the board</button>
+      <button id="bCalib" class="ghost" type="button" disabled style="flex:.55">Calibrate</button>
     </div>
+    <p class="muted" id="calLine" hidden></p>
     <button id="bPlayKeys" class="ghost" type="button">Try it with the keyboard</button>
     <label class="slider">Steering sensitivity <span id="sensVal"></span>
       <input id="sens" type="range" min="0.5" max="2" step="0.1" value="1">
@@ -139,7 +141,7 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     </svg>
     <div class="bar"><i id="cBar"></i></div>
     <div class="row">
-      <button id="cRedo" class="ghost" type="button">Calibrate again</button>
+      <button id="cRedo" class="ghost" type="button">Start over</button>
       <button id="cCancel" class="ghost" type="button">Back</button>
     </div>
   </div>
@@ -176,7 +178,7 @@ async function connectBoard() {
   let device;
   try { device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "BalanceBoard" }], optionalServices: [SERVICE] }); }
   catch (e) { if (e && e.name !== "NotFoundError") showErr("Couldn't search: " + (e.message || e)); return; }
-  board.device = device;
+  board.device = device; cal = null;                 // calibration belongs to one board
   device.addEventListener("gattserverdisconnected", onDisconnect);
   await gattConnect();
 }
@@ -220,67 +222,95 @@ function onMessage(msg) {
     }
   } else if (msg.startsWith("T:")) {
     const n = parseInt(msg.slice(2), 10);
-    if (game.mode === "race" && game.useBoard && !game.starter) wipeout("Rim touched S" + n);   // Starter mode ignores the rim
+    if (game.mode === "calib") calRimTouch();
+    else if (game.mode === "race" && game.useBoard && !game.starter) wipeout("Rim touched S" + n);   // Starter mode ignores the rim
   }
 }
 
 // ===================== Calibration =====================
-// The board can be mounted in any direction, so we ask the player to lean right and forward once
-// and remember those directions. Steering = how far the tilt goes along "right", speed = along "forward".
-let cal = null;   // {zero:[p,r], right:[x,y], fwd:[x,y]}
+// Optional, from the menu (and once automatically for a board that has none):
+//   1. Board empty and level -> this is zero.
+//   2-5. Player leans forward, back, left and right as far as they can (until the rim touches,
+//        or holding a good lean) -> the four directions and how far each one goes before the rim.
+// Steering then uses only part of each range: left/right gets the bigger share, because the rim
+// is a circle, so leaning diagonally (steering + tucking) reaches it sooner than either alone.
+// With 60% + 40%, full steer and full tuck together come to about 72% of the way to the rim.
+const STEER_SHARE = 0.6, LEAN_SHARE = 0.4;
+let cal = null;   // {v:2, zero:[p,r], right:[x,y], fwd:[x,y], range:{r,l,f,b}} (degrees)
 function calKey() { return "skiCal:" + ((board.device && board.device.name) || "board"); }
-function loadCal() { try { const c = JSON.parse(load(calKey())); if (c && c.right && c.fwd) return c; } catch (e) {} return null; }
+function loadCal() { try { const c = JSON.parse(load(calKey())); if (c && c.v === 2 && c.range) return c; } catch (e) {} return null; }
 
-const calib = { step: 0, hold: 0, samples: [], onDone: null };
-// steps: 0 = stand level, 1 = lean right, 2 = lean forward, 3 = level again (sets zero, then start)
 const CAL_STEPS = [
-  { title: "Stand on the board", text: "Step on and keep the board as level as you can. Hold still…" },
-  { title: "Lean to the RIGHT", text: "Shift your weight to your right foot and hold it there." },
-  { title: "Lean FORWARD", text: "Push your toes down (lean towards where you're looking) and hold it." },
-  { title: "Back to level", text: "Bring the board back to level and hold still. The race starts right after." }
+  { key: "zero", title: "Step off the board", text: "Leave the board empty and level, and keep it still…" },
+  { key: "f", title: "Step on and lean FORWARD", text: "Lean towards the screen as far as you can, until the rim touches the floor, and hold for a moment." },
+  { key: "b", title: "Lean BACK", text: "Now lean backwards until the rim touches the floor (or as far as feels safe)." },
+  { key: "l", title: "Lean LEFT", text: "Lean to your left until the rim touches the floor." },
+  { key: "r", title: "Lean RIGHT", text: "And to your right until the rim touches the floor." }
 ];
-function startCalib(full, onDone) {
-  calib.step = full ? 0 : 3; calib.hold = 0; calib.samples = []; calib.onDone = onDone; calib.full = full;
-  if (full) cal = { zero: [0, 0], right: [0, 1], fwd: [1, 0] };
+const calib = { step: 0, hold: 0, samples: [], armed: false, peak: null, rim: false, got: {}, onDone: null };
+function startCalib(onDone) {
+  Object.assign(calib, { step: 0, hold: 0, samples: [], armed: false, peak: null, rim: false, got: {}, onDone });
   showOverlay("calib"); game.mode = "calib"; showCalStep();
 }
-function showCalStep() { const s = CAL_STEPS[calib.step]; $("cTitle").textContent = s.title; $("cText").textContent = s.text; $("cBar").style.width = "0"; }
+function showCalStep(note) {
+  const s = CAL_STEPS[calib.step];
+  $("cTitle").textContent = s.title;
+  $("cText").textContent = (note ? note + " " : "") + s.text + (calib.step > 0 && !calib.armed ? " First bring the board back to the middle." : "");
+  $("cBar").style.width = "0";
+}
 function avg(list) { const a = [0, 0]; for (const v of list) { a[0] += v[0]; a[1] += v[1]; } return [a[0] / list.length, a[1] / list.length]; }
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const unit = v => { const n = Math.hypot(v[0], v[1]) || 1; return [v[0] / n, v[1] / n]; };
+function calRimTouch() { if (calib.step > 0 && calib.armed) calib.rim = true; }
 function calTick(dt) {
   const t = board.tilt;
   if (!t) return;
-  const zero = calib.step === 0 ? avg(calib.samples.length ? calib.samples : [t]) : cal.zero;
+  const zero = calib.step === 0 ? avg(calib.samples.length ? calib.samples : [t]) : calib.got.zero;
   const d = [t[0] - zero[0], t[1] - zero[1]], mag = Math.hypot(d[0], d[1]);
-  // live dot (raw direction, 25 degrees = edge)
-  $("cDot").setAttribute("cx", Math.max(-50, Math.min(50, d[1] * 2)));
-  $("cDot").setAttribute("cy", Math.max(-50, Math.min(50, -d[0] * 2)));
-  let ok;
-  if (calib.step === 0 || calib.step === 3) {
-    // still: last samples close together
+  $("cDot").setAttribute("cx", clamp(d[1] * 2, -50, 50));      // live dot, 25 degrees = edge
+  $("cDot").setAttribute("cy", clamp(-d[0] * 2, -50, 50));
+  let need, progress;
+  if (calib.step === 0) {               // empty board, still for 1.5 s
     calib.samples.push(t.slice()); if (calib.samples.length > 40) calib.samples.shift();
     const m = avg(calib.samples);
-    ok = calib.samples.every(s => Math.hypot(s[0] - m[0], s[1] - m[1]) < 2.5);
+    calib.hold = calib.samples.every(s => Math.hypot(s[0] - m[0], s[1] - m[1]) < 1.5) ? calib.hold + dt : 0;
+    need = 1.5; progress = calib.hold / need;
+    if (calib.hold >= need) return nextCalStep("zero", m);
   } else {
-    ok = mag > 7;
-    if (ok) calib.samples.push(d); else calib.samples = [];
+    if (!calib.armed) { if (mag < 4) { calib.armed = true; showCalStep(); } $("cBar").style.width = "0"; return; }
+    if (!calib.peak || mag > Math.hypot(calib.peak[0], calib.peak[1])) calib.peak = d.slice();
+    calib.hold = mag > 6 ? calib.hold + dt : 0;
+    need = 1.5; progress = calib.hold / need;
+    // done when the rim touches during a good lean, or after holding a lean of 6+ degrees
+    if ((calib.rim && mag > 5) || calib.hold >= need) return nextCalStep(CAL_STEPS[calib.step].key, calib.peak);
+    calib.rim = false;
   }
-  calib.hold = ok ? calib.hold + dt : 0;
-  const need = calib.step === 3 ? 1.2 : 1.0;
-  $("cBar").style.width = Math.min(100, calib.hold / need * 100) + "%";
-  if (calib.hold < need) return;
-  const m = avg(calib.samples);
-  if (calib.step === 0) cal.zero = m;
-  else if (calib.step === 1) { const n = Math.hypot(m[0], m[1]); cal.right = [m[0] / n, m[1] / n]; }
-  else if (calib.step === 2) {
-    // forward must be roughly at right angles to "right": use the exact perpendicular on the side the player leaned
-    const p = [-cal.right[1], cal.right[0]];
-    cal.fwd = (p[0] * m[0] + p[1] * m[1]) >= 0 ? p : [-p[0], -p[1]];
-  } else if (calib.step === 3) {
-    cal.zero = m; store(calKey(), JSON.stringify(cal)); calib.onDone && calib.onDone(); return;
-  }
-  calib.step++; calib.hold = 0; calib.samples = []; showCalStep(); beep(660, .08);
+  $("cBar").style.width = Math.min(100, progress * 100) + "%";
 }
-
+function nextCalStep(key, value) {
+  calib.got[key] = value;
+  beep(660, .08);
+  calib.step++; Object.assign(calib, { hold: 0, samples: [], armed: false, peak: null, rim: false });
+  if (calib.step < CAL_STEPS.length) return showCalStep();
+  // all four leans in: work out the axes and the ranges
+  const { zero, f, b, l, r } = calib.got;
+  const right = unit([r[0] - l[0], r[1] - l[1]]), fwdRaw = unit([f[0] - b[0], f[1] - b[1]]);
+  if (dot(f, b) >= 0 || dot(l, r) >= 0 || Math.abs(dot(right, fwdRaw)) > 0.5) {
+    calib.step = 1; calib.got = { zero };
+    beep(220, .2); return showCalStep("That didn't look right – let's do the leans again.");
+  }
+  const p = [-right[1], right[0]], fwd = dot(p, fwdRaw) >= 0 ? p : [-p[0], -p[1]];   // exactly at right angles
+  const range = { r: dot(r, right), l: -dot(l, right), f: dot(f, fwd), b: -dot(b, fwd) };
+  for (const k in range) range[k] = Math.max(5, +range[k].toFixed(1));
+  cal = { v: 2, zero, right, fwd, range };
+  store(calKey(), JSON.stringify(cal));
+  calib.onDone && calib.onDone();
+}
+function calSummary() {
+  if (!cal) return "Not calibrated yet – it runs once when you start, or tap Calibrate.";
+  const r = cal.range;
+  return `Calibrated: rim at about ${Math.round((r.l + r.r) / 2)}° left/right, ${Math.round((r.f + r.b) / 2)}° forward/back.`;
+}
 // ===================== Controls =====================
 const keys = {};
 addEventListener("keydown", e => {
@@ -297,9 +327,12 @@ function readInput(dt) {
     const d = [board.tilt[0] - cal.zero[0], board.tilt[1] - cal.zero[1]];
     const along = (v) => d[0] * v[0] + d[1] * v[1];
     const dead = (x, z) => Math.sign(x) * Math.max(0, Math.abs(x) - z);
-    input.steer = clamp(dead(along(cal.right), 1.5) / (11 / sens), -1, 1);   // ~12 degrees = full steer
+    // full steer at 60% of the way to the rim sideways, full tuck/brake at 40% forward/back (see STEER_SHARE)
+    const s = dead(along(cal.right), 1.5), l = dead(along(cal.fwd), 1.5), R = cal.range;
+    const full = (range, share) => Math.max(1, range * share - 1.5);   // degrees past the dead zone for 100%
+    input.steer = clamp(s / full(s > 0 ? R.r : R.l, STEER_SHARE / sens), -1, 1);
     if ($("flip").checked) input.steer = -input.steer;   // skier comes towards the player: its right is screen-left
-    input.lean = clamp(dead(along(cal.fwd), 2) / 8, -1, 1);
+    input.lean = clamp(l / full(l > 0 ? R.f : R.b, LEAN_SHARE), -1, 1);
     input.yaw = board.yaw;
   } else {
     const target = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
@@ -443,7 +476,9 @@ function wipeout(why) {
 function showOverlay(id) { for (const o of ["menu", "calib", "result"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
 function showMenu() { game.mode = "menu"; showOverlay("menu"); updateMenu(); }
 function updateMenu() {
-  $("bPlayBoard").disabled = !(board.connected && board.tilt);
+  $("bPlayBoard").disabled = $("bCalib").disabled = !(board.connected && board.tilt);
+  if (board.connected && board.tilt && !cal) cal = loadCal();
+  $("calLine").hidden = !(board.connected && board.tilt); $("calLine").textContent = calSummary();
   $("bConnect").textContent = board.connected ? "Connect a different board" : (board.device ? "Reconnect board" : "Connect board");
   for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String((b.dataset.mode === "starter") === game.starter));
   const best = load(bestKey());
@@ -453,8 +488,9 @@ function updateMenu() {
 function pauseToMenu(why) { if (why) toast(why, "bad"); showMenu(); }
 function playBoard() {
   game.useBoard = true; audioUnlock();
-  cal = loadCal();
-  startCalib(!cal, () => startCountdown());
+  if (!cal) cal = loadCal();
+  if (cal) startCountdown();                         // calibration is optional once it's been done
+  else startCalib(() => startCountdown());
 }
 function playKeys() { game.useBoard = false; audioUnlock(); startCountdown(); }
 let countT = 0;
@@ -625,11 +661,12 @@ function frame(now) {
 for (const b of document.querySelectorAll(".modes button")) b.onclick = () => setMode(b.dataset.mode === "starter");
 $("bConnect").onclick = connectBoard;
 $("bPlayBoard").onclick = playBoard;
+$("bCalib").onclick = () => { game.useBoard = true; audioUnlock(); startCalib(() => { showMenu(); toast("Calibrated", "good"); }); };
 $("bPlayKeys").onclick = playKeys;
 $("sens").oninput = () => { store("skiSens", $("sens").value); updateMenu(); };
 $("bNewCourse").onclick = () => { game.seed = 1 + Math.floor(Math.random() * 9999); store("skiSeed", game.seed); resetRun(); updateMenu(); };
 $("bFull").onclick = () => { const d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || (() => {})).call(d); };
-$("cRedo").onclick = () => startCalib(true, () => startCountdown());
+$("cRedo").onclick = () => startCalib(calib.onDone);
 $("cCancel").onclick = showMenu;
 $("rAgain").onclick = () => game.useBoard ? playBoard() : playKeys();
 $("rMenu").onclick = showMenu;
