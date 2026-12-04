@@ -109,7 +109,8 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
   <div class="panel">
     <h1>Balance <span>Ski</span></h1>
     <p class="muted">Ski down the slope through every gate. Lean left and right to steer, lean forward to go faster,
-      lean back to brake. On a jump, twist the board to spin for bonus time. If the rim touches the floor, you fall.</p>
+      lean back to brake. On a jump, twist the board to spin for bonus time. If the rim touches the floor, you fall.
+      Each missed gate costs 10 s, and the third one ends your run.</p>
     <div class="modes" role="group" aria-label="Mode">
       <button type="button" data-mode="starter">Starter<small>about 30 s · rim touches don't count</small></button>
       <button type="button" data-mode="normal">Normal<small>longer slope · rim touch = wipeout</small></button>
@@ -453,11 +454,13 @@ function setMode(starter) {
 const sk = {};   // the skier
 function resetRun() {
   game.course = makeCourse(game.seed);
-  Object.assign(sk, { x: 0, y: 0, v: 0, head: 0, air: 0, airMax: 0, spin0: 0, spin: 0, crash: 0, time: 0,
+  Object.assign(sk, { x: 0, y: 0, v: 0, head: 0, air: 0, airMax: 0, spin0: 0, spin: 0, crash: 0, time: 0, dead: null, shake: 0, flash: 0,
     penalty: 0, bonus: 0, passed: 0, missed: 0, tricks: [], trail: [], spray: [] });
   kSteer = 0; kYaw = 0;
 }
 const MAX_HEAD = 68 * Math.PI / 180;
+const MISS_FINE = 10;    // seconds added for each missed gate
+const MAX_MISSES = 3;    // this many missed gates = spectacular crash, run over
 function physics(dt) {
   const c = game.course;
   if (sk.crash > 0) { sk.crash -= dt; sk.v = 0; return; }
@@ -486,7 +489,12 @@ function physics(dt) {
   // gates: decided when the skier crosses the gate's line
   for (const g of c.gates) if (!g.state && oy < g.y && sk.y >= g.y) {
     if (Math.abs(sk.x - g.x) <= g.w / 2) { g.state = 1; sk.passed++; beep(880, .06); }
-    else { g.state = 2; sk.missed++; sk.penalty += 3; toast("Missed gate  +3 s", "bad"); beep(220, .2); }
+    else {
+      g.state = 2; sk.missed++;
+      if (sk.missed >= MAX_MISSES) { catastrophe(); return; }
+      sk.penalty += MISS_FINE; beep(220, .2);
+      toast("Missed gate  +" + MISS_FINE + " s" + (sk.missed === MAX_MISSES - 1 ? "\nOne more and you're out!" : ""), "bad");
+    }
   }
   // jumps
   if (sk.air <= 0) for (const j of c.jumps) if (oy < j.y && sk.y >= j.y && Math.abs(sk.x - j.x) <= j.w / 2 && sk.v > 6) {
@@ -532,6 +540,38 @@ function wipeout(why) {
   sk.crash = 1.4; sk.v = 0; sk.head = 0;
   toast("Wipeout!\n" + why, "bad"); beep(140, .35);
 }
+// Third missed gate: a huge cartwheeling crash. The skier tumbles on down the slope, skis, poles
+// and helmet fly off, snow bursts everywhere, the screen shakes, and the run is over (DNF).
+function catastrophe() {
+  game.mode = "dead";
+  const v = Math.max(sk.v, 8), vx = v * Math.sin(sk.head), vy = v * Math.cos(sk.head), R = Math.random;
+  const part = (kind, len) => ({ kind, len, x: sk.x, y: sk.y, vx: vx * .6 + (R() - .5) * 14, vy: vy * .7 + (R() - .3) * 10,
+    z: 0, vz: 3 + R() * 5, rot: R() * 6, rs: (R() - .5) * 24 });
+  sk.dead = { t: 0, vx, vy, rot: 0, rs: (R() < .5 ? -1 : 1) * (10 + R() * 6), z: 0, vz: 4,
+    parts: [part("ski", 2.2), part("ski", 2.2), part("pole", 1.4), part("pole", 1.4), part("helmet", 0)] };
+  for (let i = 0; i < 90; i++) { const a = R() * 7, s = 2 + R() * 10;
+    sk.spray.push({ x: sk.x, y: sk.y, vx: Math.cos(a) * s + vx * .4, vy: Math.sin(a) * s + vy * .4, life: .6 + R() * .9 }); }
+  sk.v = 0; sk.air = 0; sk.shake = 1; sk.flash = 1;
+  toast("3 GATES MISSED!\nDisqualified", "bad");
+  beep(300, .15); setTimeout(() => beep(180, .25), 140); setTimeout(() => beep(90, .6), 320);
+}
+const DEAD_TIME = 3.0;   // seconds of crash before the results
+function deadTick(dt) {
+  const d = sk.dead; d.t += dt;
+  const fr = Math.exp(-1.6 * dt);                     // the body slides and slows on the snow
+  d.vx *= fr; d.vy *= fr; d.rs *= Math.exp(-1.1 * dt);
+  sk.x = clamp(sk.x + d.vx * dt, -W / 2 + 1, W / 2 - 1); sk.y += d.vy * dt; d.rot += d.rs * dt;
+  d.vz -= 20 * dt; d.z += d.vz * dt; if (d.z < 0) { d.z = 0; d.vz = Math.abs(d.vz) * .35; }   // bounces
+  for (const p of d.parts) {
+    p.vz -= 20 * dt; p.z += p.vz * dt;
+    if (p.z < 0) { p.z = 0; p.vz = Math.abs(p.vz) * .3; p.vx *= .6; p.vy *= .6; p.rs *= .6; }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.rs * dt;
+  }
+  for (const p of sk.spray) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .97; p.vy *= .97; p.life -= dt; }
+  sk.spray = sk.spray.filter(p => p.life > 0);
+  sk.shake = Math.max(0, sk.shake - dt * .8); sk.flash = Math.max(0, sk.flash - dt * 1.5);
+  if (d.t >= DEAD_TIME) disqualified();
+}
 
 // ===================== Flow: menu -> calibrate -> countdown -> race -> results =====================
 function showOverlay(id) { if (id !== "cam") camStop(); for (const o of ["menu", "calib", "result", "cam"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
@@ -566,11 +606,22 @@ function finish() {
   const total = sk.time + sk.penalty - sk.bonus;
   const key = bestKey(), prev = +(load(key) || 0), isBest = !prev || total < prev;
   if (isBest) { store(key, total.toFixed(2)); dropPhoto(key); }      // the old holder's photo goes with the old record
-  $("rTitle").textContent = (isBest ? "New best time!" : "Finish!") + (game.starter ? "  (Starter)" : "");
+  showResults((isBest ? "New best time!" : "Finish!") + (game.starter ? "  (Starter)" : ""), total.toFixed(2) + " s",
+    isBest, isBest ? (prev ? "Beat your old best of " + prev.toFixed(2) + " s" : "First run on this course") : "Best on this course: " + prev.toFixed(2) + " s");
+  beep(660, .1); setTimeout(() => beep(990, .18), 120);
+}
+function disqualified() {
+  game.mode = "finish";
+  const best = +(load(bestKey()) || 0);
+  showResults("Disqualified!  (" + MAX_MISSES + " gates missed)", "DNF", false,
+    best ? "Best on this course: " + best.toFixed(2) + " s" : "No finish on this course yet");
+}
+function showResults(title, totalText, isBest, bestText) {
+  $("rTitle").textContent = title;
   const rows = [["Ski time", sk.time.toFixed(2) + " s"],
     ["Missed gates (" + sk.missed + ")", "+" + sk.penalty.toFixed(1) + " s"],
     ["Spins" + (sk.tricks.length ? " (" + sk.tricks.join("°, ") + "°)" : ""), "−" + sk.bonus.toFixed(1) + " s"],
-    ["Total", total.toFixed(2) + " s"]];
+    ["Total", totalText]];
   $("rList").innerHTML = "";
   rows.forEach(([a, b], i) => {
     const l = document.createElement("div"), r = document.createElement("div");
@@ -579,12 +630,11 @@ function finish() {
     $("rList").append(l, r);
   });
   $("rBest").className = isBest ? "best" : "muted";
-  $("rBest").textContent = isBest ? (prev ? "Beat your old best of " + prev.toFixed(2) + " s" : "First run on this course") : "Best on this course: " + prev.toFixed(2) + " s";
-  game.resultKey = key;
+  $("rBest").textContent = bestText;
+  game.resultKey = bestKey();
   $("rCam").hidden = !isBest;
   showResultPhoto(isBest);
   showOverlay("result"); $("hud").hidden = false;
-  beep(660, .1); setTimeout(() => beep(990, .18), 120);
 }
 
 // ===================== Drawing =====================
@@ -595,6 +645,7 @@ addEventListener("resize", resize); resize();
 
 function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (sk.shake > 0) { const a = sk.shake * sk.shake * 18; ctx.translate((Math.random() - .5) * a, (Math.random() - .5) * a); }
   const scale = Math.min(Wpx / (W + 10), Hpx / 38);            // pixels per metre
   const camY = (sk.y || 0) - Hpx * 0.3 / scale;
   camX += (((sk.x || 0) * 0.55) - camX) * 0.08;
@@ -666,7 +717,36 @@ function draw() {
   ctx.fillStyle = "#fff";
   for (const p of sk.spray) { ctx.globalAlpha = Math.max(0, p.life / .6); ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), scale * .22, 0, 7); ctx.fill(); }
   ctx.globalAlpha = 1;
-  drawSkier(X(sk.x), Y(sk.y), scale);
+  if (sk.dead) drawCrash(X, Y, scale); else drawSkier(X(sk.x), Y(sk.y), scale);
+  if (sk.flash > 0) {                                   // red flash at the moment of the crash
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = `rgba(220,30,20,${sk.flash * .45})`; ctx.fillRect(0, 0, Wpx, Hpx);
+  }
+}
+function drawCrash(X, Y, scale) {
+  const d = sk.dead;
+  for (const p of d.parts) {                            // gear flying off, shadow stays on the snow
+    const x = X(p.x), y = Y(p.y), lift = p.z * scale * .8;
+    ctx.fillStyle = "rgba(15,29,40,.2)"; ctx.beginPath(); ctx.ellipse(x + p.z * scale * .5, y, scale * (p.len ? p.len * .35 : .3), scale * .2, 0, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(x, y - lift); ctx.rotate(p.rot); ctx.lineCap = "round";
+    if (p.kind === "helmet") { ctx.fillStyle = "#0f1d28"; ctx.beginPath(); ctx.arc(0, 0, scale * .24, 0, 7); ctx.fill(); }
+    else { ctx.strokeStyle = p.kind === "ski" ? "#0f1d28" : "#55636d"; ctx.lineWidth = Math.max(p.kind === "ski" ? 2 : 1.5, scale * (p.kind === "ski" ? .16 : .08));
+      ctx.beginPath(); ctx.moveTo(0, -p.len / 2 * scale); ctx.lineTo(0, p.len / 2 * scale); ctx.stroke(); }
+    ctx.restore();
+  }
+  const x = X(sk.x), y = Y(sk.y), lift = d.z * scale * .8, s = scale * (1 + d.z * .1);
+  ctx.fillStyle = "rgba(15,29,40,.25)"; ctx.beginPath(); ctx.ellipse(x + d.z * scale * .5, y, scale * .9, scale * .5, 0, 0, 7); ctx.fill();
+  ctx.save(); ctx.translate(x, y - lift); ctx.rotate(d.rot);
+  ctx.strokeStyle = "#0f1d28"; ctx.lineWidth = Math.max(2, s * .14); ctx.lineCap = "round";
+  for (const [ax, ay, bx, by] of [[-.3, .2, -.8, .9], [.3, .2, .8, .9], [-.4, -.1, -.95, -.6], [.4, -.1, .95, -.6]]) {   // flailing arms and legs
+    ctx.beginPath(); ctx.moveTo(ax * s, ay * s); ctx.lineTo(bx * s, by * s); ctx.stroke(); }
+  ctx.fillStyle = "#ff6a3d"; ctx.beginPath(); ctx.ellipse(0, 0, s * .5, s * .38, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f2c9a0"; ctx.beginPath(); ctx.arc(0, -s * .45, s * .2, 0, 7); ctx.fill();          // helmet's gone
+  ctx.restore();
+  if (d.t > .6 && sk.missed >= MAX_MISSES) {           // dizzy stars over the skier once it slows down
+    ctx.fillStyle = "#ffd23f"; ctx.font = `800 ${scale * .9}px system-ui`; ctx.textAlign = "center";
+    for (let i = 0; i < 3; i++) { const a = d.t * 4 + i * 2.1; ctx.fillText("★", x + Math.cos(a) * scale * 1.1, y - lift - scale * 1.3 + Math.sin(a) * scale * .35); }
+  }
 }
 function drawObstacle(o, x, y, s) {
   ctx.lineWidth = Math.max(2, s * .12); ctx.strokeStyle = "#0f1d28";
@@ -810,7 +890,8 @@ function frame(now) {
     if (countT <= 0) { game.mode = "race"; toast("GO!", "good"); beep(1040, .25); }
     else if (after !== before) { toast(String(after), ""); beep(520, .12); }
   } else if (game.mode === "race") physics(dt);
-  if (game.mode === "race" || game.mode === "countdown" || game.mode === "finish") hud();
+  else if (game.mode === "dead") deadTick(dt);
+  if (game.mode === "race" || game.mode === "countdown" || game.mode === "finish" || game.mode === "dead") hud();
   if (game.useBoard && game.mode === "race" && board.connected && now - board.lastAt > 1500) pauseToMenu("No tilt data from the board");
   draw();
   requestAnimationFrame(frame);
