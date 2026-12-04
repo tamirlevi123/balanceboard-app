@@ -127,6 +127,9 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     <label class="slider">Sensitivity <span id="sensVal"></span>
       <input id="sens" type="range" min="0.5" max="2" step="0.1" value="1">
     </label>
+    <label class="slider">Window size <span id="winVal"></span>
+      <input id="winW" type="range" min="2.5" max="8" step="0.5" value="4.5">
+    </label>
     <p class="keys">Keyboard: <kbd>←</kbd> <kbd>→</kbd> slide, <kbd>↑</kbd> rise, <kbd>↓</kbd> sink, <kbd>Esc</kbd> menu.</p>
     <div class="holder"><img id="mPhoto" class="avatar small" alt="Record holder" hidden><p class="muted" id="bestLine"></p></div>
     <button id="bFull" class="ghost" type="button">Full screen</button>
@@ -411,7 +414,9 @@ function spawn() {
     const s = R() < .5 ? -1 : 1, edge = (R() - .5) * 1.5;
     add("half", [s < 0 ? full(-WALL, edge + .5) : full(edge - .5, WALL)]); ring = [edge - s * 3, 1 + R() * 2.5];
   } else if (kind === "window") {
-    const hw = 2.2 - d * .3, hx = (R() - .5) * 6, hy = 0.3 + R() * 2.6, hh = 3.2 - d * .2;
+    // hole size from the menu slider (width in m; height grows with it), a little smaller later in the run
+    const w = winWidth(), hw = w / 2 * (1 - .12 * d), hh = Math.max(2.6, clamp(w * .7, 2.8, 4.5) * (1 - .06 * d));   // rider is 1.85 m tall
+    const hx = clamp((R() - .5) * 6, -WALL + .5 + hw, WALL - .5 - hw), hy = 0.3 + R() * 2.6;
     add("window", [full(-WALL, hx - hw), full(hx + hw, WALL), { x0: hx - hw, x1: hx + hw, y0: 0, y1: hy }, { x0: hx - hw, x1: hx + hw, y0: hy + hh, y1: 14 }]);
     ring = [hx, hy + hh / 2 - .3];
   } else if (kind === "combo") {                      // a low wall with a pillar on it: over, and to one side
@@ -501,7 +506,11 @@ const score = () => Math.floor(rd.dist) + rd.rings * 25;
 // ===================== Flow: menu -> calibrate -> countdown -> play -> results =====================
 function showOverlay(id) { if (id !== "cam") camStop(); for (const o of ["menu", "calib", "result", "cam"]) $(o).hidden = o !== id; $("hud").hidden = !!id && id !== "result"; }
 function showMenu() { game.mode = "menu"; showOverlay("menu"); updateMenu(); }
-const bestKey = () => "hoverBest:" + modeName();
+// Window (hole) width in metres, per mode, from the menu slider. A non-default size keeps its own best score.
+const WIN_W = { starter: 5, normal: 4.5 };
+const winMem = {};   // also kept in memory, for browsers that block storage
+function winWidth() { const w = +(winMem[modeName()] || load("hoverWin:" + modeName())); return w >= 2.5 && w <= 8 ? w : WIN_W[modeName()]; }
+const bestKey = () => "hoverBest:" + modeName() + (winWidth() !== WIN_W[modeName()] ? ":w" + winWidth() : "");
 function setMode(starter) { game.starter = starter; store("hoverMode", modeName()); resetRun(); updateMenu(); }
 function updateMenu() {
   $("bPlayBoard").disabled = $("bCalib").disabled = !(board.connected && board.tilt);
@@ -513,6 +522,7 @@ function updateMenu() {
   showHolderPhoto($("mPhoto"), bestKey());
   $("bestLine").textContent = (game.starter ? "Starter" : "Normal") + (best ? " · best score " + best : " · no score yet");
   $("sensVal").textContent = "×" + (+$("sens").value).toFixed(1);
+  $("winW").value = winWidth(); $("winVal").textContent = winWidth() + " m wide (" + (game.starter ? "Starter" : "Normal") + ")";
   const fb = $("faceBox"); fb.innerHTML = "";
   if (face.src) { const i = new Image(); i.src = face.src; i.className = "avatar small"; i.alt = "The rider's face"; fb.append(i); }
   else { const e = document.createElement("div"); e.className = "avatar small empty"; e.textContent = "?"; fb.append(e); }
@@ -833,6 +843,7 @@ $("bPlayKeys").onclick = playKeys;
 $("bFace").onclick = () => { audioUnlock(); camOpen("face"); };
 $("bFaceOff").onclick = () => { forget("hoverFace"); setFace(null); updateMenu(); };
 $("sens").oninput = () => { store("hoverSens", $("sens").value); updateMenu(); };
+$("winW").oninput = () => { winMem[modeName()] = $("winW").value; store("hoverWin:" + modeName(), $("winW").value); updateMenu(); };
 $("bFull").onclick = () => { const d = document.documentElement; (d.requestFullscreen || d.webkitRequestFullscreen || (() => {})).call(d); };
 $("cRedo").onclick = () => startCalib(calib.onDone);
 $("cCancel").onclick = showMenu;
