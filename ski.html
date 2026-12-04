@@ -67,6 +67,11 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
 .results .t { font-family: var(--mono); text-align: right; }
 .results .total { font-weight: 800; font-size: 1.3rem; border-top: 1px solid var(--line); padding-top: 6px; }
 .best { color: var(--ok); font-weight: 700; }
+/* Starter / Normal switch */
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: rgba(255,255,255,.06); border-radius: 14px; padding: 5px; }
+.modes button { background: transparent; color: var(--fg); padding: 10px 8px; border-radius: 10px; }
+.modes button[aria-pressed="true"] { background: var(--fg); color: var(--ink); }
+.modes button small { display: block; font-weight: 500; font-size: .78rem; opacity: .75; }
 </style>
 </head>
 <body>
@@ -91,6 +96,10 @@ kbd { font: 600 .8rem var(--mono); border: 1px solid var(--line); border-radius:
     <h1>Balance <span>Ski</span></h1>
     <p class="muted">Ski down the slope through every gate. Lean left and right to steer, lean forward to go faster,
       lean back to brake. On a jump, twist the board to spin for bonus time. If the rim touches the floor, you fall.</p>
+    <div class="modes" role="group" aria-label="Mode">
+      <button type="button" data-mode="starter">Starter<small>about 30 s · rim touches don't count</small></button>
+      <button type="button" data-mode="normal">Normal<small>longer slope · rim touch = wipeout</small></button>
+    </div>
     <div class="status" id="bStatus">No board connected</div>
     <button id="bConnect" type="button">Connect board</button>
     <div class="row">
@@ -205,7 +214,7 @@ function onMessage(msg) {
     }
   } else if (msg.startsWith("T:")) {
     const n = parseInt(msg.slice(2), 10);
-    if (game.mode === "race" && game.useBoard) wipeout("Rim touched S" + n);
+    if (game.mode === "race" && game.useBoard && !game.starter) wipeout("Rim touched S" + n);   // Starter mode ignores the rim
   }
 }
 
@@ -299,7 +308,10 @@ function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
 
 // ===================== Course =====================
 const W = 44;            // slope width in metres (trees beyond)
-const LEN = 900;         // course length in metres (about 45-60 s: long enough, but not tiring on a wobble board)
+// Course length in metres. Normal: about 45-60 s, long enough but not tiring on a wobble board.
+// Starter: about 30 s for a player who keeps going at normal speed (no tuck, no braking).
+const LENS = { normal: 900, starter: 375 };   // starter: measured ~30 s avg (10 courses, steering only)
+let LEN = LENS.normal;
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function makeCourse(seed) {
   const rnd = mulberry32(seed);
@@ -335,7 +347,13 @@ function pathX(gates, y) {   // the line through the gate centres
 }
 
 // ===================== Game state & physics =====================
-const game = { mode: "menu", useBoard: false, seed: +(load("skiSeed") || 7), course: null };
+const game = { mode: "menu", useBoard: false, seed: +(load("skiSeed") || 7), course: null, starter: load("skiMode") !== "normal" };
+function bestKey() { return (game.starter ? "skiBestS:" : "skiBest:") + game.seed; }
+function setMode(starter) {
+  game.starter = starter; store("skiMode", starter ? "starter" : "normal");
+  LEN = starter ? LENS.starter : LENS.normal;
+  resetRun(); updateMenu();
+}
 const sk = {};   // the skier
 function resetRun() {
   game.course = makeCourse(game.seed);
@@ -420,8 +438,9 @@ function showMenu() { game.mode = "menu"; showOverlay("menu"); updateMenu(); }
 function updateMenu() {
   $("bPlayBoard").disabled = !(board.connected && board.tilt);
   $("bConnect").textContent = board.connected ? "Connect a different board" : (board.device ? "Reconnect board" : "Connect board");
-  const best = load("skiBest:" + game.seed);
-  $("bestLine").textContent = "Course #" + game.seed + (best ? " · best " + (+best).toFixed(2) + " s" : "");
+  for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String((b.dataset.mode === "starter") === game.starter));
+  const best = load(bestKey());
+  $("bestLine").textContent = (game.starter ? "Starter" : "Normal") + " · course #" + game.seed + (best ? " · best " + (+best).toFixed(2) + " s" : "");
   $("sensVal").textContent = "×" + (+$("sens").value).toFixed(1);
 }
 function pauseToMenu(why) { if (why) toast(why, "bad"); showMenu(); }
@@ -439,9 +458,9 @@ function startCountdown() {
 function finish() {
   game.mode = "finish";
   const total = sk.time + sk.penalty - sk.bonus;
-  const key = "skiBest:" + game.seed, prev = +(load(key) || 0), isBest = !prev || total < prev;
+  const key = bestKey(), prev = +(load(key) || 0), isBest = !prev || total < prev;
   if (isBest) store(key, total.toFixed(2));
-  $("rTitle").textContent = isBest ? "New best time!" : "Finish!";
+  $("rTitle").textContent = (isBest ? "New best time!" : "Finish!") + (game.starter ? "  (Starter)" : "");
   const rows = [["Ski time", sk.time.toFixed(2) + " s"],
     ["Missed gates (" + sk.missed + ")", "+" + sk.penalty.toFixed(1) + " s"],
     ["Spins" + (sk.tricks.length ? " (" + sk.tricks.join("°, ") + "°)" : ""), "−" + sk.bonus.toFixed(1) + " s"],
@@ -596,6 +615,7 @@ function frame(now) {
 }
 
 // ===================== Wiring up =====================
+for (const b of document.querySelectorAll(".modes button")) b.onclick = () => setMode(b.dataset.mode === "starter");
 $("bConnect").onclick = connectBoard;
 $("bPlayBoard").onclick = playBoard;
 $("bPlayKeys").onclick = playKeys;
@@ -607,7 +627,7 @@ $("cCancel").onclick = showMenu;
 $("rAgain").onclick = () => game.useBoard ? playBoard() : playKeys();
 $("rMenu").onclick = showMenu;
 if (load("skiSens")) $("sens").value = load("skiSens");
-resetRun(); showMenu();
+setMode(game.starter); showMenu();
 requestAnimationFrame(frame);
 </script>
 </body>
