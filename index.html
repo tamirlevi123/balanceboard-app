@@ -88,6 +88,10 @@ svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
 .rim { fill: none; stroke: var(--pc); stroke-width: 12; }
 .hub { fill: var(--panel); stroke: var(--sector-edge); stroke-width: 3; }
 .front { font: 600 16px var(--font-body); letter-spacing: .12em; fill: var(--muted); text-anchor: middle; }
+/* tilt from the board's sensor: a dot that moves toward the low side, angle in the middle */
+.tilt-line { stroke: var(--pc); stroke-width: 4; stroke-linecap: round; opacity: .55; pointer-events: none; }
+.tilt-dot { fill: var(--pc); stroke: var(--panel); stroke-width: 4; pointer-events: none; }
+.tilt-deg { font: 700 34px var(--font-display); fill: var(--fg); text-anchor: middle; dominant-baseline: central; pointer-events: none; font-variant-numeric: tabular-nums; }
 
 .log { font: 400 .8rem/1.6 var(--font-mono); color: var(--muted); max-height: 9.6em; overflow-y: auto; margin: 0; padding: 0; list-style: none;
   font-variant-numeric: tabular-nums; }
@@ -225,7 +229,26 @@ function drawDisc(b) {
   }
   el("circle", { cx: 0, cy: 0, r: R_OUT + 6, class: "rim" }, svg);
   el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, svg);
+  b.ui.tiltLine = el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line" }, svg);
+  b.ui.tiltDot = el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot" }, svg);
+  b.ui.tiltDeg = el("text", { x: 0, y: 0, class: "tilt-deg" }, svg);
   renderBoard(b);
+  renderTilt(b);
+}
+// Tilt dot: pitch + = S1 (front) side down; the angle around goes the same way as the sectors.
+// 30 degrees of tilt puts the dot on the rim.
+const TILT_FULL = 30;
+function renderTilt(b) {
+  if (!b.ui || !b.ui.tiltDot) return;
+  const show = !!b.tilt;
+  for (const k of ["tiltLine", "tiltDot", "tiltDeg"]) b.ui[k].style.display = show ? "" : "none";
+  if (!show) return;
+  const [p, r] = b.tilt, deg = Math.hypot(p, r);
+  const ang = (mirrored ? -1 : 1) * Math.atan2(r, p) * 180 / Math.PI;
+  const [x, y] = polar(Math.min(deg / TILT_FULL, 1) * R_OUT, ang);
+  b.ui.tiltLine.setAttribute("x2", x); b.ui.tiltLine.setAttribute("y2", y);
+  b.ui.tiltDot.setAttribute("cx", x); b.ui.tiltDot.setAttribute("cy", y);
+  b.ui.tiltDeg.textContent = Math.round(deg) + "°";
 }
 function renderBoard(b) {
   for (let i = 0; i < 8; i++) {
@@ -238,6 +261,7 @@ function renderBoard(b) {
   const st = b.ui.status;
   st.textContent = b.status; st.className = "pill " + (b.status === "Connected" || b.status === "Demo" ? "on" : b.status.endsWith("…") ? "busy" : "");
   b.ui.reconnect.hidden = !b.device || b.status !== "Disconnected";
+  b.ui.zero.hidden = !b.tilt;
   b.ui.card.classList.toggle("out", !!b.out && !b.winner);
   b.ui.card.classList.toggle("win", !!b.winner);
   let res = "";
@@ -264,6 +288,7 @@ function makeCard(b) {
     <div class="res" aria-live="polite"></div>
     <div class="row" style="justify-content:flex-start">
       <button class="secondary small" data-a="identify" type="button">Identify</button>
+      <button class="secondary small" data-a="zero" type="button" hidden title="Put the board level first">Zero tilt</button>
       <button class="secondary small" data-a="reconnect" type="button" hidden>Reconnect</button>
       <button class="secondary small" data-a="remove" type="button">Remove</button>
     </div>`;
@@ -274,6 +299,8 @@ function makeCard(b) {
   b.ui = { card, input, status: card.querySelector(".pill"), svg: card.querySelector("svg"), res: card.querySelector(".res"),
            reconnect: card.querySelector('[data-a="reconnect"]') };
   card.querySelector('[data-a="identify"]').addEventListener("click", () => identify(b));
+  b.ui.zero = card.querySelector('[data-a="zero"]');
+  b.ui.zero.addEventListener("click", () => write(b, "Z"));
   b.ui.reconnect.addEventListener("click", () => connectGatt(b).catch(e => showError("Reconnect failed: " + (e.message || e))));
   card.querySelector('[data-a="remove"]').addEventListener("click", () => removeBoard(b));
   drawDisc(b);
@@ -303,7 +330,7 @@ function newBoard(key, device) {
   const colorIdx = freeColor();
   return { key, device, rx: null, name: load("name:" + key) || ("Player " + (colorIdx + 1)), colorIdx,
            touching: [0,0,0,0,0,0,0,0], counts: [0,0,0,0,0,0,0,0], status: device ? "Connecting…" : "Demo",
-           out: null, outTime: 0, outSector: 0, inRun: false, gotG: false, queue: Promise.resolve(), ui: null };
+           out: null, outTime: 0, outSector: 0, inRun: false, gotG: false, tilt: null, queue: Promise.resolve(), ui: null };
 }
 function isReady(b) { return !b.device || (b.device.gatt.connected && b.rx); }
 function write(b, text) {
@@ -370,7 +397,7 @@ function removeBoard(b) {
   checkRunOver();
 }
 function onDisconnected(b) {
-  b.rx = null; b.touching = [0,0,0,0,0,0,0,0];
+  b.rx = null; b.touching = [0,0,0,0,0,0,0,0]; b.tilt = null;
   if (b.removed) return;
   b.status = "Disconnected";
   if ((game === "running" || game === "countdown") && b.inRun && !b.out) { b.out = "lost"; b.outTime = Date.now() - runStart; }
@@ -392,6 +419,15 @@ function handleMessage(b, msg) {
   } else if (msg.startsWith("T:")) {
     const n = parseInt(msg.slice(2), 10);
     if (n >= 1 && n <= 8) onTouch(b, n, false);
+  } else if (msg.startsWith("A:")) {
+    const v = msg.slice(2).split(",").map(Number);
+    if (v.length === 2 && v.every(Number.isFinite)) {
+      const first = !b.tilt;
+      b.tilt = v; renderTilt(b);
+      if (first) renderBoard(b);   // shows the Zero tilt button
+    }
+  } else if (msg === "Z") {
+    addLog(b.name + " tilt zeroed");
   } else if (msg === "G") {
     b.gotG = true;
   } else if (msg.startsWith("F:")) {
