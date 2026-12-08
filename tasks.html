@@ -235,6 +235,8 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
     <div id="faces" class="faces" hidden></div>
     <div class="row">
       <button id="snap" class="big" type="button" style="flex:1" data-i18n="selfie.snap">Take photo</button>
+      <button id="choose" class="secondary" type="button" data-i18n="selfie.choose">Choose a photo</button>
+      <input id="photoFile" type="file" accept="image/*" hidden>
       <button id="useFaces" class="big" type="button" style="flex:1" hidden data-i18n="selfie.use">Let's play</button>
       <button id="retake" class="secondary" type="button" hidden data-i18n="selfie.retake">Retake</button>
       <button id="swapFaces" class="secondary" type="button" hidden data-i18n="selfie.swap">Swap P1 / P2</button>
@@ -331,7 +333,8 @@ const STR = {
     "selfie.snap": "Take photo", "selfie.use": "Let's play", "selfie.retake": "Retake", "selfie.swap": "Swap P1 / P2", "selfie.skip": "Skip",
     "selfie.finding": "Looking for faces…", "selfie.found": "Got you!", "selfie.found2": "Got you both! P1 is on the left – swap if that's wrong.",
     "selfie.partial": "Couldn't find every face – check the pictures, retake or swap.",
-    "selfie.noCam": "No camera (or no permission) – you can skip.",
+    "selfie.noCam": "No camera (or no permission) – choose a photo, or skip.",
+    "selfie.choose": "Choose a photo", "selfie.badFile": "That file isn't a picture this browser can open – try another one.",
     "selfie.note": "The photo stays on this device and is gone when the page is closed."
   },
   he: {
@@ -397,7 +400,8 @@ const STR = {
     "selfie.snap": "צילום", "selfie.use": "יאללה, משחקים", "selfie.retake": "עוד פעם", "selfie.swap": "החלפה P1 / P2", "selfie.skip": "דילוג",
     "selfie.finding": "מחפש פנים…", "selfie.found": "יש!", "selfie.found2": "יש את שניכם! P1 משמאל – אפשר להחליף.",
     "selfie.partial": "לא נמצאו כל הפנים – בדקו את התמונות, צלמו שוב או החליפו.",
-    "selfie.noCam": "אין מצלמה (או שאין הרשאה) – אפשר לדלג.",
+    "selfie.noCam": "אין מצלמה (או שאין הרשאה) – בחרו תמונה, או דלגו.",
+    "selfie.choose": "בחירת תמונה", "selfie.badFile": "הדפדפן לא מצליח לפתוח את הקובץ הזה כתמונה – נסו קובץ אחר.",
     "selfie.note": "התמונה נשארת במכשיר הזה ונמחקת כשסוגרים את הדף."
   }
 };
@@ -1257,6 +1261,7 @@ function closeCam() {
 function selfieMsg(t) { $("selfieMsg").textContent = t; }
 function selfieButtons(stage) {   // "snap": camera live; "pick": photo taken, faces shown
   $("snap").hidden = stage !== "snap"; $("snap").disabled = false;
+  $("choose").hidden = stage !== "snap";
   $("useFaces").hidden = $("retake").hidden = stage !== "pick";
   $("swapFaces").hidden = stage !== "pick" || game.nPlayers < 2;
 }
@@ -1278,7 +1283,7 @@ async function liveCam() {
     $("camVideo").srcObject = selfie.stream;
     await $("camVideo").play();
   } catch (e) {
-    closeCam(); selfieMsg(tr("selfie.noCam")); $("snap").hidden = true;
+    closeCam(); selfieMsg(tr("selfie.noCam")); $("snap").hidden = true; $("cam").hidden = true;
   }
 }
 async function snap() {
@@ -1292,6 +1297,26 @@ async function snap() {
   ctx.save(); ctx.translate(c.width, 0); ctx.scale(-1, 1); ctx.drawImage(v, 0, 0, c.width, c.height); ctx.restore();   // mirrored, like the preview
   sfx.click();
   c.hidden = false; v.hidden = true;
+  await processShot();
+}
+// a picture from the phone / PC instead of the camera (gallery or file); used as it is, not mirrored
+async function choosePhoto(file) {
+  if (!file || selfie.busy) return;
+  selfie.busy = true;
+  try {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.src = url; await img.decode(); URL.revokeObjectURL(url);
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = $("camShot");   // big photos: scaled down
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  } catch (e) { selfie.busy = false; selfieMsg(tr("selfie.badFile")); return; }
+  $("cam").hidden = false; $("camShot").hidden = false; $("camVideo").hidden = true;
+  await processShot();
+}
+// find the faces in the picture on the camShot canvas and show them
+async function processShot() {
+  const c = $("camShot");
+  selfie.busy = true;
   selfieMsg(tr("selfie.finding"));
   let boxes = [];
   try { boxes = await findFaces(c); } catch (e) {}
@@ -1589,6 +1614,8 @@ $("shared").addEventListener("change", () => { game.shared = $("shared").checked
 $("start").addEventListener("click", () => { game.needSelfie = game.selfie; startGame(true); });
 $("keys").addEventListener("click", () => { game.needSelfie = game.selfie; startGame(false); });
 $("snap").addEventListener("click", snap);
+$("choose").addEventListener("click", () => { sfx.click(); $("photoFile").value = ""; $("photoFile").click(); });
+$("photoFile").addEventListener("change", () => choosePhoto($("photoFile").files[0]));
 $("useFaces").addEventListener("click", () => { sfx.click(); endSelfie(true); });
 $("retake").addEventListener("click", () => { sfx.click(); liveCam(); });
 $("swapFaces").addEventListener("click", () => { sfx.click(); selfie.imgs.reverse(); showFaces(); });
