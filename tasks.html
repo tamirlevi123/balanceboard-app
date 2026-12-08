@@ -139,8 +139,9 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .pl.pop { animation: pop .45s ease-out; }
 @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.07); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .pl.pop { animation: none; } }
-/* on the board: a finished player's dot / face gets a green halo */
-.done-halo { fill: none; stroke: var(--ok); stroke-width: 7; }
+/* on the board: a finished player's circle turns green (the dot filled, a face's ring wider and green) */
+.tilt-dot.done { fill: var(--ok); stroke-width: 6; }
+g.done .face-ring { stroke: var(--ok); stroke-width: 11; }
 .st.good { color: var(--ok); } .st.bad { color: var(--touch); }
 .discwrap { gap: 10px; }
 .discwrap svg { flex: 1 1 0; min-width: 0; }
@@ -1514,12 +1515,6 @@ function drawDisc(d) {
     el("circle", { cx: 0, cy: 0, r: FACE_R, class: "face-ring" }, g);
     return g;
   });
-  // two players: "this one is done" - a green halo round the dot / face
-  ui.badges = [0, 1].map(() => {
-    const g = el("g", { style: "display:none" }, ui.spin);
-    g.halo = el("circle", { cx: 0, cy: 0, r: DOT_R + 8, class: "done-halo" }, g);
-    return g;
-  });
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
 }
 // draw one board picture with these players on it
@@ -1545,12 +1540,10 @@ function render(dt, d, plist) {
     }
     ui.dots[j].setAttribute("cx", d.x[j]); ui.dots[j].setAttribute("cy", d.y[j]);
     ui.lines[j].setAttribute("x2", d.x[j]); ui.lines[j].setAttribute("y2", d.y[j]);
-    const bg = ui.badges[j], doneNow = show && two && game.mode === "play" && pl.st && pl.st.done === true;
-    bg.style.display = doneNow ? "" : "none";
-    if (doneNow) {
-      bg.halo.setAttribute("r", (face ? FACE_R : DOT_R) + 7);
-      bg.setAttribute("transform", `translate(${d.x[j].toFixed(1)},${d.y[j].toFixed(1)}) rotate(${(-d.spin).toFixed(1)})`);
-    }
+    // two players: a player who has done this task gets a green circle (dot filled green / face ring green and wider)
+    const doneNow = show && two && game.mode === "play" && pl.st && pl.st.done === true;
+    ui.dots[j].classList.toggle("done", !!doneNow);
+    fg.classList.toggle("done", !!doneNow);
   }
   // the target lights green when everyone still working on it is inside
   const open = playing ? plist.filter(pl => pl.st && pl.st.done == null) : [];
