@@ -123,9 +123,24 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .tilt-dot.p2 { fill: var(--p2); } .tilt-line.p2 { stroke: var(--p2); }
 .prog.p1 { stroke: var(--pc); } .prog.p2 { stroke: var(--p2); }
 .hand { stroke: var(--who); stroke-width: 9; stroke-linecap: round; }
-.pls { display: flex; gap: 16px; flex-wrap: wrap; }
-.pl { display: inline-flex; gap: 8px; align-items: center; font: 400 1.05rem var(--font-mono); font-variant-numeric: tabular-nums; }
-.pl .st { font: 700 1.1rem var(--font-body); min-width: 1.2em; }
+/* two players: a card each; green with a big ✓ once that player has done the task, red ✗ when missed */
+.pls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pl { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; padding: 8px 10px 12px; min-height: 64px;
+  border: 3px solid var(--who); border-radius: 14px; background: var(--panel); transition: background .15s, border-color .15s; }
+.pl .who { display: grid; gap: 4px; justify-items: start; }
+.pl .tot { font: 400 .95rem var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pl .st { margin-inline-start: auto; font: 700 clamp(1.4rem, 5vw, 2.2rem)/1 var(--font-display); white-space: nowrap; }
+.pl .hold { position: absolute; inset-inline: 0; bottom: 0; height: 6px; background: color-mix(in srgb, var(--who) 18%, transparent); }
+.pl .hold > div { height: 100%; width: 0; background: var(--who); }
+.pl.done { background: color-mix(in srgb, var(--ok) 22%, var(--panel)); border-color: var(--ok); }
+.pl.done .st { color: var(--ok); }
+.pl.miss, .pl.out { background: color-mix(in srgb, var(--touch) 14%, var(--panel)); border-color: var(--touch); }
+.pl.miss .st, .pl.out .st { color: var(--touch); }
+.pl.pop { animation: pop .45s ease-out; }
+@keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.07); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .pl.pop { animation: none; } }
+/* on the board: a finished player's dot / face gets a green halo */
+.done-halo { fill: none; stroke: var(--ok); stroke-width: 7; }
 .st.good { color: var(--ok); } .st.bad { color: var(--touch); }
 .discwrap { gap: 10px; }
 .discwrap svg { flex: 1 1 0; min-width: 0; }
@@ -149,12 +164,18 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .face { display: grid; justify-items: center; gap: 6px; }
 .face img, .rface { width: min(150px, 36vw); height: min(150px, 36vw); border-radius: 50%; object-fit: cover; border: 5px solid var(--who, var(--pc)); background: var(--sector); }
 .rface { width: 84px; height: 84px; }
-.pface { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid var(--who); }
+.pface { width: 46px; height: 46px; flex: none; border-radius: 50%; object-fit: cover; border: 2px solid var(--who); }
 .face-ring { fill: none; stroke: var(--who); stroke-width: 5; }
 
 @media (orientation: landscape) and (min-width: 640px) {
   .stage { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(260px, .8fr) minmax(0, 1.2fr); }
   .panel { align-content: center; }
+  /* TV / PC: the player cards big enough to read from the boards */
+  .pls { grid-template-columns: 1fr; }
+  .pl { min-height: 84px; padding: 10px 14px 14px; }
+  .pl .pface { width: 64px; height: 64px; }
+  .pl .tot { font-size: 1.15rem; }
+  .pl .st { font-size: clamp(2rem, 3.6vw, 3.2rem); }
 }
 @media (prefers-reduced-motion: reduce) { .wedge, .hub { transition: none; } .wedge.target, .hub.target, .shape { animation: none; } }
 </style>
@@ -1387,10 +1408,12 @@ function buildPls() {
   for (const pl of players) pl.plEl = null;
   if (box.hidden) return;
   for (const pl of act()) {
-    const e = document.createElement("span"); e.className = "pl p" + (pl.i + 1);
-    e.innerHTML = '<span class="chip"></span><span class="tot"></span><span class="st"></span>';
-    e.children[0].textContent = pl.name;
-    if (faces[pl.i]) { const img = document.createElement("img"); img.className = "pface"; img.src = faces[pl.i]; img.alt = ""; e.insertBefore(img, e.children[0]); }
+    // a card per player: face / P1, running score, and a big ✓ (green card) or ✗ (red card) for this task;
+    // the strip at the bottom fills while the player holds the target
+    const e = document.createElement("div"); e.className = "pl p" + (pl.i + 1);
+    e.innerHTML = '<span class="who"><span class="chip"></span><span class="tot"></span></span><span class="st"></span><div class="hold"><div></div></div>';
+    e.querySelector(".chip").textContent = pl.name;
+    if (faces[pl.i]) { const img = document.createElement("img"); img.className = "pface"; img.src = faces[pl.i]; img.alt = ""; e.insertBefore(img, e.firstChild); }
     pl.plEl = e; box.appendChild(e);
   }
   updatePls();
@@ -1400,11 +1423,16 @@ function updatePls() {
   const T = game.task;
   for (const pl of act()) {
     if (!pl.plEl) continue;
-    const S = pl.st, run = S && S.done == null && T && game.mode === "play" && game.between <= 0;
-    pl.plEl.querySelector(".tot").textContent = totalText(pl, run ? T.t + S.fines : 0);
-    const st = pl.plEl.querySelector(".st");
-    st.textContent = pl.out ? tr("pl.out") : S && S.done === true ? "✓" : S && S.done === false ? "✗" : "";
-    st.className = "st" + (pl.out || (S && S.done === false) ? " bad" : S && S.done ? " good" : "");
+    const S = pl.st, e = pl.plEl, run = S && S.done == null && T && game.mode === "play" && game.between <= 0;
+    e.querySelector(".tot").textContent = totalText(pl, run ? T.t + S.fines : 0);
+    const state = pl.out ? "out" : S && S.done === true ? "done" : S && S.done === false ? "miss" : "";
+    if (e.dataset.state !== state) {   // changed: new text, colour and a little pop
+      e.dataset.state = state;
+      e.classList.remove("done", "miss", "out", "pop");
+      if (state) { e.classList.add(state); void e.offsetWidth; if (state === "done") e.classList.add("pop"); }
+      e.querySelector(".st").textContent = state === "out" ? tr("pl.out") : state === "done" ? "✓ " + fmt(S.time) : state === "miss" ? "✗" : "";
+    }
+    e.querySelector(".hold > div").style.width = (run ? clamp(S.hold / holdFor(T), 0, 1) * 100 : 0) + "%";
   }
 }
 function updateMenu() {
@@ -1486,6 +1514,12 @@ function drawDisc(d) {
     el("circle", { cx: 0, cy: 0, r: FACE_R, class: "face-ring" }, g);
     return g;
   });
+  // two players: "this one is done" - a green halo round the dot / face
+  ui.badges = [0, 1].map(() => {
+    const g = el("g", { style: "display:none" }, ui.spin);
+    g.halo = el("circle", { cx: 0, cy: 0, r: DOT_R + 8, class: "done-halo" }, g);
+    return g;
+  });
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
 }
 // draw one board picture with these players on it
@@ -1511,6 +1545,12 @@ function render(dt, d, plist) {
     }
     ui.dots[j].setAttribute("cx", d.x[j]); ui.dots[j].setAttribute("cy", d.y[j]);
     ui.lines[j].setAttribute("x2", d.x[j]); ui.lines[j].setAttribute("y2", d.y[j]);
+    const bg = ui.badges[j], doneNow = show && two && game.mode === "play" && pl.st && pl.st.done === true;
+    bg.style.display = doneNow ? "" : "none";
+    if (doneNow) {
+      bg.halo.setAttribute("r", (face ? FACE_R : DOT_R) + 7);
+      bg.setAttribute("transform", `translate(${d.x[j].toFixed(1)},${d.y[j].toFixed(1)}) rotate(${(-d.spin).toFixed(1)})`);
+    }
   }
   // the target lights green when everyone still working on it is inside
   const open = playing ? plist.filter(pl => pl.st && pl.st.done == null) : [];
