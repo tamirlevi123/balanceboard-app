@@ -14,7 +14,7 @@
 :root {
   --bg: #f2f4f1; --panel: #ffffff; --fg: #182024; --muted: #5c6a70; --line: #d3d9d6;
   --sector: #e4e9e5; --sector-edge: #b9c3bf; --copper: #b8693a; --touch: #e0362b; --ok: #2c8c57;
-  --goal: #f2bd3c; --goal-fg: #3a2a00; --pc: #c4621f;
+  --goal: #f2bd3c; --goal-fg: #3a2a00; --pc: #c4621f; --p2: #2f74c8;
   /* Barlow has no Hebrew letters: those come from Rubik, letter by letter */
   --font-display: "Barlow Condensed", "Rubik", "Arial Narrow", system-ui, sans-serif;
   --font-body: "Barlow", "Rubik", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -25,7 +25,7 @@
   :root {
     --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
     --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
-    --goal: #e0a93a; --goal-fg: #241a00; --pc: #e8833f;
+    --goal: #e0a93a; --goal-fg: #241a00; --pc: #e8833f; --p2: #5c9df0;
     color-scheme: dark;
   }
 }
@@ -115,6 +115,26 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .check { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; cursor: pointer; }
 .check input { width: 22px; height: 22px; accent-color: var(--touch); margin: 0; }
 .score.dq { color: var(--touch); }
+[hidden] { display: none !important; }
+
+/* two players: player 1 = orange (the usual dot), player 2 = blue */
+.p1 { --who: var(--pc); } .p2 { --who: var(--p2); }
+.chip { font: 700 .9rem/1 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--who); border-radius: 6px; padding: 4px 7px; }
+.tilt-dot.p2 { fill: var(--p2); } .tilt-line.p2 { stroke: var(--p2); }
+.prog.p1 { stroke: var(--pc); } .prog.p2 { stroke: var(--p2); }
+.hand { stroke: var(--who); stroke-width: 9; stroke-linecap: round; }
+.pls { display: flex; gap: 16px; flex-wrap: wrap; }
+.pl { display: inline-flex; gap: 8px; align-items: center; font: 400 1.05rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.pl .st { font: 700 1.1rem var(--font-body); min-width: 1.2em; }
+.st.good { color: var(--ok); } .st.bad { color: var(--touch); }
+.discwrap { gap: 10px; }
+.discwrap svg { flex: 1 1 0; min-width: 0; }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.duo .who { display: grid; gap: 4px; justify-items: start; padding: 10px; border-radius: 12px; border: 2px solid transparent; }
+.duo .who.win { border-color: var(--who); }
+.duo .score { font-size: 2.8rem; }
+.list li.two { grid-template-columns: 1.8em 1fr 5.2em 5.2em; }
+.list li.head .chip { font-size: .8rem; }
 
 @media (orientation: landscape) and (min-width: 640px) {
   .stage { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(260px, .8fr) minmax(0, 1.2fr); }
@@ -134,12 +154,13 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 <main class="stage">
   <section class="panel" aria-live="polite">
     <div class="meta"><span id="count" data-i18n="taskDash">Task –</span><span id="total" class="mono">0.0 s</span></div>
+    <div id="pls" class="pls" hidden></div>
     <div class="headline"><div id="title" class="title" data-i18n="ready">Ready?</div><div id="secs" class="secs" data-i18n-aria="secsLeft"></div></div>
     <div id="sub" class="sub"></div>
     <div class="bar"><div id="bar"></div></div>
     <div id="note" class="note"></div>
   </section>
-  <div class="discwrap"><svg id="disc" viewBox="-272 -272 544 544" role="img" data-i18n-aria="discAria"></svg></div>
+  <div class="discwrap"><svg id="disc" viewBox="-272 -272 544 544" role="img" data-i18n-aria="discAria"></svg><svg id="disc2" viewBox="-272 -272 544 544" role="img" data-i18n-aria="discAria" style="display:none"></svg></div>
 </main>
 
 <div id="menu" class="overlay">
@@ -152,11 +173,27 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
       </span>
     </div>
     <p class="muted" data-i18n-html="intro">Do what the screen says: <b>stand still</b> (dot in the middle), <b>lean into a slice</b>, or <b>turn the board</b> a quarter left or right. 10 tasks, fastest total time wins.</p>
-    <div class="row">
-      <button id="connect" type="button" data-i18n="connect">Connect board</button>
-      <button id="calibrate" class="secondary" type="button" hidden data-i18n="calibrate">Calibrate</button>
+    <div class="row" role="group" data-i18n-aria="playersAria">
+      <button class="secondary" data-players="1" type="button" data-i18n="pl.one">1 player</button>
+      <button class="secondary" data-players="2" type="button" data-i18n="pl.two">2 players</button>
     </div>
-    <p id="calInfo" class="muted"></p>
+    <div class="slot" data-slot="0">
+      <div class="row">
+        <span class="chip p1">P1</span>
+        <button class="connect" type="button">Connect board</button>
+        <button class="calibrate secondary" type="button" hidden data-i18n="calibrate">Calibrate</button>
+      </div>
+      <p class="calInfo muted"></p>
+    </div>
+    <div class="slot" data-slot="1" hidden>
+      <div class="row">
+        <span class="chip p2">P2</span>
+        <button class="connect" type="button">Connect board</button>
+        <button class="calibrate secondary" type="button" hidden data-i18n="calibrate">Calibrate</button>
+      </div>
+      <p class="calInfo muted"></p>
+    </div>
+    <label class="check" id="sharedRow" hidden><input type="checkbox" id="shared"> <span data-i18n="sharedLabel">Both dots on one board</span> <span class="muted" data-i18n="sharedNote">(off = a board picture for each player)</span></label>
     <div class="row" role="group" data-i18n-aria="modeAria">
       <button class="secondary" data-mode="starter" type="button" data-i18n="mode.starter">Starter</button>
       <button class="secondary" data-mode="normal" type="button" data-i18n="mode.normal">Normal</button>
@@ -169,7 +206,7 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
     <p id="menuErr" class="err" hidden></p>
     <button id="start" class="big" type="button">Start</button>
     <p class="muted"><span data-i18n="noBoardQ">No board?</span> <button id="keys" class="secondary small" type="button" data-i18n="keys">Play with keyboard</button>
-      <span class="kbd" data-i18n="keysHint">arrows = lean, Shift+arrow = rim, Q / E = turn left / right</span></p>
+      <span class="kbd" id="keysHint"></span></p>
   </div>
 </div>
 
@@ -177,6 +214,7 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
   <div class="sheet">
     <h2 id="rTitle">Finished</h2>
     <div id="rScore" class="score">0.0 s</div>
+    <div id="rDuo" class="duo" hidden></div>
     <p id="rBest" class="muted"></p>
     <ol id="rList" class="list"></ol>
     <div class="row">
@@ -241,7 +279,17 @@ const STR = {
     "res.dq": " + rim disqualifies", "res.kb": " (keyboard)", "res.oldBest": "old best {t}", "res.first": "first game with these rules",
     "res.best": "best {t}", "res.missed": "{k} missed", "res.none": "nothing missed",
     "bests.item": "{mode} best {t}", "bests.dq": " (rim out)", voiceSample: "3, 2, 1",
-    voiceMissing: "This device has no voice for the chosen language, so the countdown is in English."
+    voiceMissing: "This device has no voice for the chosen language, so the countdown is in English.",
+    playersAria: "Players", "pl.one": "1 player", "pl.two": "2 players",
+    sharedLabel: "Both dots on one board", sharedNote: "(off = a board picture for each player)",
+    "err.needBoards": "Connect a board for each player first (or play with the keyboard).",
+    "err.same": "That board is already {p}'s – pick the other one.",
+    startNeedBoards: "Start (connect both boards first)",
+    keysHint2: "P1: arrows + Q / E · P2: W A S D + Z / X (Shift = faster)",
+    "cd.keys2": "Keyboard: P1 arrows + Q / E, P2 W A S D + Z / X.",
+    calFor: "Calibration · {p}", first: "{p} first!", "res.wins": "{p} wins!", draw: "Draw!",
+    "pl.out": "out", "pl.missed": "missed", "note.out": "{p} is out – the rim touched at S{n}",
+    "res.outAt": "out at task {i} (rim at S{n})"
   },
   he: {
     title: "משימות איזון", noBoard: "אין לוח", connecting: "מתחבר…", board: "לוח", disconnected: "מנותק",
@@ -288,7 +336,17 @@ const STR = {
     "res.dq": " + נגיעה = פסילה", "res.kb": " (מקלדת)", "res.oldBest": "השיא הקודם {t}", "res.first": "משחק ראשון עם החוקים האלה",
     "res.best": "שיא {t}", "res.missed": "{k} פספוסים", "res.none": "בלי פספוסים",
     "bests.item": "{mode}: שיא {t}", "bests.dq": " (נגיעה = פסילה)", voiceSample: "3, 2, 1",
-    voiceMissing: "אין קול עברי במכשיר הזה, אז הספירה תהיה באנגלית. במחשב Windows אפשר להוסיף: הגדרות ← זמן ושפה ← דיבור ← הוספת קולות ← עברית, ואז לפתוח מחדש את Chrome."
+    voiceMissing: "אין קול עברי במכשיר הזה, אז הספירה תהיה באנגלית. במחשב Windows אפשר להוסיף: הגדרות ← זמן ושפה ← דיבור ← הוספת קולות ← עברית, ואז לפתוח מחדש את Chrome.",
+    playersAria: "שחקנים", "pl.one": "שחקן אחד", "pl.two": "2 שחקנים",
+    sharedLabel: "שתי הנקודות על אותו לוח", sharedNote: "(כבוי = ציור לוח לכל שחקן)",
+    "err.needBoards": "קודם חברו לוח לכל שחקן (או שחקו עם המקלדת).",
+    "err.same": "הלוח הזה כבר של {p} – בחרו את הלוח השני.",
+    startNeedBoards: "התחלה (קודם לחבר את שני הלוחות)",
+    keysHint2: "P1: חיצים + Q / E · P2: W A S D + Z / X (Shift = מהר)",
+    "cd.keys2": "מקלדת: P1 חיצים + Q / E, P2 W A S D + Z / X.",
+    calFor: "כיול · {p}", first: "{p} ראשון!", "res.wins": "{p} מנצח!", draw: "תיקו!",
+    "pl.out": "בחוץ", "pl.missed": "פספוס", "note.out": "{p} בחוץ – הקצה נגע ב-S{n}",
+    "res.outAt": "נפסל במשימה {i} (הקצה ב-S{n})"
   }
 };
 const SPEECH_LANG = { en: "en-US", he: "he-IL" };
@@ -360,6 +418,42 @@ function fanfare(notes) {
       for (const x of fs) brass(audio, out, x, t, len, 0.16 / Math.sqrt(fs.length));
       t += len + 0.02;
     }
+  } catch (e) {}
+}
+// "miaau...": a buzzy voice whose pitch rises then falls, through vowel filters gliding i -> a -> u
+function meowAt(ac, out, s) {
+  const len = 0.9, src = ac.createOscillator(), vib = ac.createOscillator(), vibG = ac.createGain(), env = ac.createGain();
+  src.type = "sawtooth";
+  src.frequency.setValueAtTime(520, s);
+  src.frequency.linearRampToValueAtTime(800, s + 0.22);
+  src.frequency.linearRampToValueAtTime(720, s + 0.5);
+  src.frequency.exponentialRampToValueAtTime(430, s + len);
+  vib.frequency.value = 7; vibG.gain.value = 9; vib.connect(vibG); vibG.connect(src.frequency);   // a little wobble
+  env.gain.setValueAtTime(0.0001, s);
+  env.gain.exponentialRampToValueAtTime(1, s + 0.06);
+  env.gain.setValueAtTime(1, s + 0.65);
+  env.gain.exponentialRampToValueAtTime(0.0001, s + len);
+  src.connect(env);
+  // formants: [gain, Q, [frequency at the start, at "a", at "u"]]
+  for (const [gain, q, [f0, f1, f2]] of [[1, 6, [350, 950, 450]], [0.6, 8, [2300, 1450, 850]], [0.25, 10, [3000, 2700, 2400]]]) {
+    const bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = "bandpass"; bp.Q.value = q;
+    bp.frequency.setValueAtTime(f0, s);
+    bp.frequency.linearRampToValueAtTime(f1, s + 0.28);
+    bp.frequency.setValueAtTime(f1, s + 0.45);
+    bp.frequency.linearRampToValueAtTime(f2, s + 0.8);
+    g.gain.value = gain * 0.6;
+    env.connect(bp); bp.connect(g); g.connect(out);
+  }
+  src.start(s); vib.start(s); src.stop(s + len + 0.05); vib.stop(s + len + 0.05);
+  return len;
+}
+function meow() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    const out = audio.createGain(); out.gain.value = 0.5; out.connect(audio.destination);
+    meowAt(audio, out, audio.currentTime + 0.02);
   } catch (e) {}
 }
 // spoken countdown (the phone's / PC's own text-to-speech, in the chosen language when it has that voice)
@@ -447,6 +541,7 @@ const sfx = {
   go: () => tone(1320, 0.3, 0.25),
   done: () => { tone(880, 0.09); setTimeout(() => tone(1320, 0.14), 90); },   // small steps (calibration)
   // task done: arena-style brass "ta-na-na-na-NAAA" (our own little tune), ~0.85 s so it ends before the next task
+  meow: () => meow(),   // a finished cat shape
   win: () => fanfare([[659, .09], [659, .09], [784, .09], [880, .09], [[523, 659, 784, 1047], .42]]),
   // new best: the same, then a bigger answer
   record: () => fanfare([[659, .09], [659, .09], [784, .09], [880, .09], [[523, 659, 784, 1047], .34],
@@ -478,60 +573,79 @@ const sfx = {
   click: () => tone(990, 0.05, 0.12)
 };
 
-// ---------- board (one for now) ----------
-const board = { device: null, rx: null, connected: false, tilt: null, yaw: null };
+// ---------- boards and players (1 or 2) ----------
+// Each player has their own board and their own calibration. Both play the same task at the same time;
+// a task ends when every player has finished it (or the time runs out). Lowest total wins.
+// Keyboard: player 1 = arrows + Q / E, player 2 = W A S D + Z / X.
+function newBoard() { return { device: null, rx: null, connected: false, tilt: null, yaw: null }; }
+const players = [0, 1].map(i => ({ i, name: "P" + (i + 1), board: newBoard(), cal: null, pose: null,
+  st: null,        // this task: {hold, fines, rims, lastRim, inside, done: null/true/false, time, yaw0, dq}
+  total: 0, out: false, outInfo: null, rimFlash: 0, rimSector: 0, plEl: null,
+  kb: { p: 0, r: 0, bp: 0, br: 0, yaw: 0, rimDown: false, w: i * 2.1 } }));
+function act() { return players.slice(0, game.nPlayers); }   // the players of this game
 function setStatus(text, on) { $("status").textContent = text; $("status").classList.toggle("on", !!on); }
-function writeBoard(text) { if (board.rx) board.rx.writeValue(new TextEncoder().encode(text)).catch(() => {}); }
-async function connect() {
+function updateStatus() {
+  const on = act().filter(pl => pl.board.connected);
+  if (on.length) setStatus(on.map(pl => (pl.board.device && pl.board.device.name) || tr("board")).join(" · "), on.length === game.nPlayers);
+  else setStatus(act().some(pl => pl.board.device) ? tr("disconnected") : tr("noBoard"));
+}
+function writeBoard(pl, text) { const b = pl.board; if (b.rx) b.rx.writeValue(new TextEncoder().encode(text)).catch(() => {}); }
+async function connect(pl) {
   menuErr("");
   if (!navigator.bluetooth) { menuErr(tr("err.noBt")); return; }
   sfx.click();
   let device;
   try { device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "BalanceBoard" }], optionalServices: [SERVICE] }); }
   catch (e) { if (e && e.name !== "NotFoundError") menuErr(tr("err.search", { e: e.message || e })); return; }
-  if (board.device && board.device !== device && board.device.gatt.connected) board.device.gatt.disconnect();
-  board.device = device;
-  device.addEventListener("gattserverdisconnected", onDisconnect);
+  const other = players.find(q => q !== pl && q.board.device && q.board.device.id === device.id);
+  if (other) { menuErr(tr("err.same", { p: other.name })); return; }
+  const b = pl.board;
+  if (b.device && b.device !== device && b.device.gatt.connected) b.device.gatt.disconnect();
+  Object.assign(b, { device, rx: null, connected: false, tilt: null, yaw: null });
+  device.addEventListener("gattserverdisconnected", () => onDisconnect(pl, device));
   setStatus(tr("connecting"));
   try {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(SERVICE);
     const tx = await service.getCharacteristic(TX);
-    board.rx = await service.getCharacteristic(RX);
-    tx.addEventListener("characteristicvaluechanged", e => onMessage(new TextDecoder().decode(e.target.value)));
+    b.rx = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", e => { if (b.device === device) onMessage(pl, new TextDecoder().decode(e.target.value)); });
     await tx.startNotifications();
-    board.connected = true;
-    setStatus(device.name || tr("board"), true);
-    writeBoard("!");   // LED flashes white: this is the board you picked
+    b.connected = true;
+    writeBoard(pl, "!");   // LED flashes white: this is the board you picked
   } catch (e) {
-    setStatus(tr("noBoard")); menuErr(tr("err.connect", { e: e.message || e }));
+    menuErr(tr("err.connect", { e: e.message || e }));
   }
-  cal = loadCal();
+  pl.cal = loadCal(pl);
+  updateStatus(); updateMenu();
+}
+function onDisconnect(pl, dev) {
+  const b = pl.board;
+  if (b.device !== dev) return;   // an older board of this player
+  b.connected = false; b.rx = null; b.tilt = null;
+  updateStatus();
+  const inUse = game.mode === "calib" ? calib.pl === pl : act().includes(pl);
+  if (game.useBoard && inUse && (game.mode === "play" || game.mode === "countdown" || game.mode === "calib")) toMenu(tr("err.lost"));
   updateMenu();
 }
-function onDisconnect() {
-  board.connected = false; board.rx = null; board.tilt = null;
-  setStatus(tr("disconnected"));
-  if (game.useBoard && (game.mode === "play" || game.mode === "countdown" || game.mode === "calib")) toMenu(tr("err.lost"));
-  updateMenu();
-}
-function onMessage(msg) {
+function onMessage(pl, msg) {
+  const b = pl.board;
   msg = msg.trim();
   if (msg.startsWith("A:")) {               // A:pitch,roll[,turn]
     const v = msg.slice(2).split(",").map(Number);
     if (v.length >= 2 && v.slice(0, 3).every(Number.isFinite)) {
-      const first = !board.tilt;
-      board.tilt = [v[0], v[1]];
-      board.yaw = v.length > 2 ? v[2] : null;
+      const first = !b.tilt;
+      b.tilt = [v[0], v[1]];
+      b.yaw = v.length > 2 ? v[2] : null;
       if (first) updateMenu();
     }
   } else if (msg.startsWith("T:")) {        // T:n = sector n touched the floor
     const n = parseInt(msg.slice(2), 10);
-    if (n >= 1 && n <= 8 && game.useBoard) onRim(n);
+    if (n >= 1 && n <= 8 && game.useBoard) onRim(pl, n);
   }
 }
 
-// ---------- calibration ----------
+// ---------- calibration (one board at a time) ----------
 // 0. Board empty and still -> the board zeroes itself (Z).
 // 1. Player steps on and stands still.
 // 2. Leans FORWARD until the rim touches, then back to the middle -> that direction is S1 (the player's front).
@@ -540,17 +654,18 @@ function onMessage(msg) {
 //    so the dot reaches the rim on screen when the real rim touches.
 // The slices are numbered from where the player stands, whatever the board's own sector numbers are.
 const DEFAULT_CAL = { zero: [0, 0], dir: 1, off: 0, rim: 25 };
-let cal = null;   // {v:2, zero:[p,r], dir:+1/-1, off: degrees, rims:[8 x degrees], rim: average}
-function calKey() { return "tasksCal:" + ((board.device && board.device.name) || "board"); }
-function loadCal() { try { const c = JSON.parse(load(calKey())); if (c && c.v === 2 && c.rims) return c; } catch (e) {} return null; }
+// pl.cal = {v:2, zero:[p,r], dir:+1/-1, off: degrees, rims:[8 x degrees], rim: average}, saved per board name
+function calKey(pl) { return "tasksCal:" + ((pl.board.device && pl.board.device.name) || "board"); }
+function loadCal(pl) { try { const c = JSON.parse(load(calKey(pl))); if (c && c.v === 2 && c.rims) return c; } catch (e) {} return null; }
 const CAL_STEPS = ["empty", "stand", "fwd", "right", "around"];
-const calib = { step: 0, samples: [], hold: 0, back: false, leans: {}, rims: [], dir: 1, off: 0, onDone: null, msg: "" };
-function startCalib(onDone) {
-  if (!board.connected) return;
-  Object.assign(calib, { step: 0, samples: [], hold: 0, back: false, leans: {}, rims: [], dir: 1, off: 0, onDone, msg: "" });
+const calib = { pl: null, step: 0, samples: [], hold: 0, back: false, leans: {}, rims: [], dir: 1, off: 0, onDone: null, msg: "" };
+function startCalib(pl, onDone) {
+  if (!pl.board.connected) return;
+  Object.assign(calib, { pl, step: 0, samples: [], hold: 0, back: false, leans: {}, rims: [], dir: 1, off: 0, onDone, msg: "" });
   game.mode = "calib"; game.useBoard = true; game.task = null;
-  $("menu").hidden = true; $("results").hidden = true;
-  $("count").textContent = tr("calibration"); $("total").textContent = "";
+  $("menu").hidden = true; $("results").hidden = true; $("pls").hidden = true;
+  $("count").textContent = game.nPlayers > 1 ? tr("calFor", { p: pl.name }) : tr("calibration"); $("total").textContent = "";
+  if (game.nPlayers > 1) writeBoard(pl, "!");   // its LED flashes: this is the board to calibrate now
   showCal();
 }
 function calStep() { return CAL_STEPS[calib.step]; }
@@ -565,7 +680,7 @@ function showCal() {
 }
 function nextCalStep() { calib.step++; Object.assign(calib, { hold: 0, back: false, msg: "", samples: [] }); sfx.done(); showCal(); }
 function calibTick(dt) {
-  const t = board.tilt;
+  const t = calib.pl.board.tilt;
   if (!t) return;
   const s = calStep();
   if (s === "empty") {
@@ -574,7 +689,7 @@ function calibTick(dt) {
     calib.samples.push(t.slice()); if (calib.samples.length > 40) calib.samples.shift();
     calib.hold = calib.samples.every(v => Math.hypot(wrap180(v[0] - t[0]), wrap180(v[1] - t[1])) < 1.5) ? calib.hold + dt : 0;
     setBar(calib.hold / 1.5);
-    if (calib.hold >= 1.5) { writeBoard("Z"); calib.zero = [0, 0]; nextCalStep(); }
+    if (calib.hold >= 1.5) { writeBoard(calib.pl, "Z"); calib.zero = [0, 0]; nextCalStep(); }
     return;
   }
   const mag = Math.hypot(wrap180(t[0] - calib.zero[0]), wrap180(t[1] - calib.zero[1]));
@@ -587,11 +702,11 @@ function calibTick(dt) {
   else setBar(Math.min(1, mag / 15));   // leaning: how far
 }
 function calibTouch() {
-  const s = calStep();
+  const s = calStep(), pl = calib.pl;
   if (!(s === "fwd" || s === "right" || s === "around") || calib.back) return;
   setTimeout(() => {   // take the tilt a moment later, so the newest tilt reading has arrived
-    if (game.mode !== "calib" || !board.tilt || calStep() !== s || calib.back) return;
-    const d = [wrap180(board.tilt[0] - calib.zero[0]), wrap180(board.tilt[1] - calib.zero[1])];
+    if (game.mode !== "calib" || calib.pl !== pl || !pl.board.tilt || calStep() !== s || calib.back) return;
+    const d = [wrap180(pl.board.tilt[0] - calib.zero[0]), wrap180(pl.board.tilt[1] - calib.zero[1])];
     const mag = Math.hypot(d[0], d[1]), th = Math.atan2(d[1], d[0]) / RAD;
     if (mag < 5) return;   // a knock, not a real lean
     if (s === "fwd") {
@@ -625,9 +740,10 @@ function finishCalib() {
     const nb = [calib.rims[(i + 7) % 8], calib.rims[(i + 1) % 8]].filter(Boolean);
     rims[i] = nb.length ? nb.reduce((a, b) => a + b, 0) / nb.length : mean;
   }
-  cal = { v: 2, zero: calib.zero, dir: calib.dir, off: +calib.off.toFixed(1), rims: rims.map(r => +r.toFixed(1)),
-          rim: +(rims.reduce((a, b) => a + b, 0) / 8).toFixed(1) };
-  store(calKey(), JSON.stringify(cal));
+  const pl = calib.pl;
+  pl.cal = { v: 2, zero: calib.zero, dir: calib.dir, off: +calib.off.toFixed(1), rims: rims.map(r => +r.toFixed(1)),
+             rim: +(rims.reduce((a, b) => a + b, 0) / 8).toFixed(1) };
+  store(calKey(pl), JSON.stringify(pl.cal));
   sfx.done();
   const done = calib.onDone;
   game.mode = "menu";
@@ -639,20 +755,21 @@ function rimAt(c, ang) {
   const x = mod360(ang) / 45, i = Math.floor(x) % 8, f = x - Math.floor(x);
   return c.rims[i] * (1 - f) + c.rims[(i + 1) % 8] * f;
 }
-// the mapping to use right now: during calibration, what we know so far
-function calNow() {
-  if (game.mode === "calib" && calib.step > 0) {
+// the mapping to use right now: during this board's calibration, what we know so far
+function calNow(pl) {
+  if (game.mode === "calib" && calib.pl === pl && calib.step > 0) {
     const known = calib.step === CAL_STEPS.indexOf("around");
     const r = known ? (calib.leans.fwd.mag + calib.leans.right.mag) / 2 : 25;
     return { zero: calib.zero, dir: known ? calib.dir : 1, off: known ? calib.off : 0, rim: r };
   }
-  return cal || DEFAULT_CAL;
+  return pl.cal || DEFAULT_CAL;
 }
-function calSummary() {
-  if (!board.connected) return tr("sum.connect");
-  if (!board.tilt) return tr("sum.wait");
-  if (!cal) return tr("sum.notCal");
-  return tr("sum.cal", { deg: Math.round(cal.rim) });
+function calSummary(pl) {
+  const b = pl.board;
+  if (!b.connected) return tr("sum.connect");
+  if (!b.tilt) return tr("sum.wait");
+  if (!pl.cal) return tr("sum.notCal");
+  return tr("sum.cal", { deg: Math.round(pl.cal.rim) });
 }
 
 // ---------- helpers ----------
@@ -660,10 +777,10 @@ function wrap180(a) { return ((a % 360) + 540) % 360 - 180; }
 function mod360(a) { return ((a % 360) + 360) % 360; }
 function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
 function fmt(s) { return s.toFixed(1) + tr("sec"); }
-// seeded random (so two boards could later get the same task list)
+// seeded random (one task list, played by every player)
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 
-// ---------- keyboard board (for testing without a board) ----------
+// ---------- keyboard boards (for testing without a board) ----------
 const keys = {};
 addEventListener("keydown", e => {
   keys[e.key.toLowerCase()] = true; keys.shift = e.shiftKey;
@@ -672,44 +789,49 @@ addEventListener("keydown", e => {
 });
 addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; keys.shift = e.shiftKey; });
 const KB_CAL = { zero: [0, 0], dir: 1, off: 0, rim: 20 };
-const kb = { p: 0, r: 0, bp: 0, br: 0, yaw: 0, rimDown: false, w: 0 };
-function keyboardTick(dt) {
-  // Arrows push the dot like a joystick (Shift = faster); let go and it drifts back to the middle,
+const KEYMAP = [{ up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright", tl: "q", tr: "e" },
+                { up: "w", down: "s", left: "a", right: "d", tl: "z", tr: "x" }];
+function keyboardTick(dt, pl) {
+  // Keys push the dot like a joystick (Shift = faster); let go and it drifts back to the middle,
   // like a board when you stand up straight. A little wobble on top.
-  const tp = (keys.arrowup ? 1 : 0) - (keys.arrowdown ? 1 : 0), tr = (keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0);
-  const n = Math.hypot(tp, tr);
+  const kb = pl.kb, K = KEYMAP[pl.i];
+  const tp = (keys[K.up] ? 1 : 0) - (keys[K.down] ? 1 : 0), rt = (keys[K.right] ? 1 : 0) - (keys[K.left] ? 1 : 0);
+  const n = Math.hypot(tp, rt);
   kb.w += dt;
   if (n) {
     const sp = KB_CAL.rim * (keys.shift ? 2.4 : 0.9) * dt / n;
-    kb.bp += tp * sp; kb.br += tr * sp;
+    kb.bp += tp * sp; kb.br += rt * sp;
     const m = Math.hypot(kb.bp, kb.br), max = KB_CAL.rim * 1.15;
     if (m > max) { kb.bp *= max / m; kb.br *= max / m; }
   } else { const k = Math.exp(-1.2 * dt); kb.bp *= k; kb.br *= k; }
   kb.p = kb.bp + Math.sin(kb.w * 1.7) * 0.4; kb.r = kb.br + Math.cos(kb.w * 1.3) * 0.4;
-  if (keys.q) kb.yaw += 110 * dt;   // + = counter-clockwise seen from above = turning left
-  if (keys.e) kb.yaw -= 110 * dt;
+  if (keys[K.tl]) kb.yaw += 110 * dt;   // + = counter-clockwise seen from above = turning left
+  if (keys[K.tr]) kb.yaw -= 110 * dt;
   const mag = Math.hypot(kb.p, kb.r);
-  if (mag >= KB_CAL.rim && !kb.rimDown) { kb.rimDown = true; onRim(1 + Math.round(poseFrom([kb.p, kb.r], KB_CAL, 0).ang / 45) % 8); }
+  if (mag >= KB_CAL.rim && !kb.rimDown) { kb.rimDown = true; onRim(pl, 1 + Math.round(poseFrom([kb.p, kb.r], KB_CAL, 0).ang / 45) % 8); }
   if (mag < KB_CAL.rim * 0.9) kb.rimDown = false;
 }
 
-// ---------- pose: where the dot is ----------
+// ---------- pose: where a player's dot is ----------
 function poseFrom(d, c, yaw) {
   const mag = Math.hypot(d[0], d[1]), ang = mod360(c.dir * Math.atan2(d[1], d[0]) / RAD + c.off);
   return { ang, frac: mag / rimAt(c, ang), mag, yaw };
 }
-function readPose(dt) {
-  if (!game.useBoard) { keyboardTick(dt); return poseFrom([kb.p, kb.r], KB_CAL, kb.yaw); }
-  if (!board.tilt) return null;
-  const c = calNow();
-  return poseFrom([wrap180(board.tilt[0] - c.zero[0]), wrap180(board.tilt[1] - c.zero[1])], c, board.yaw);
+function readPose(pl, dt) {
+  if (!game.useBoard) { keyboardTick(dt, pl); return poseFrom([pl.kb.p, pl.kb.r], KB_CAL, pl.kb.yaw); }
+  const b = pl.board;
+  if (!b.tilt) return null;
+  const c = calNow(pl);
+  return poseFrom([wrap180(b.tilt[0] - c.zero[0]), wrap180(b.tilt[1] - c.zero[1])], c, b.yaw);
 }
 
 // ---------- game ----------
 const game = { mode: "menu", modeKey: load("tasksMode") === "normal" ? "normal" : "starter", useBoard: false,
                dq: load("tasksDQ") === "1",   // option: a rim touch disqualifies (any mode)
                voice: load("tasksVoice") !== "0",   // option: spoken 9..0 countdown (on unless switched off)
-               tasks: [], idx: -1, task: null, results: [], total: 0, between: 0, cd: 0, rimFlash: 0, rimSector: 0, pose: null };
+               nPlayers: load("tasksPlayers") === "2" ? 2 : 1,
+               shared: load("tasksShared") !== "0",   // 2 players: both dots on one board picture (else one picture each)
+               tasks: [], idx: -1, task: null, results: [], between: 0, cd: 0 };
 // Shapes for "keep the dot in the shape": outlines in units (-1..1, y down), scaled by SHAPE_SIZE.
 const SHAPES = {
   square: [[-.8, -.8], [.8, -.8], [.8, .8], [-.8, .8]],
@@ -778,31 +900,39 @@ function taskText(t) {
   return t.dir > 0 ? [tr("t.left"), tr("t.leftSub")] : [tr("t.right"), tr("t.rightSub")];
 }
 function holdFor(t) { return MODES[game.modeKey].hold[t.type === "shape" ? "sector" : t.type]; }   // shapes: as long as a slice
-function inTarget(t, p) {
+// is this player's dot (or turn) where the task wants it?  S = the player's task state (turns are measured from S.yaw0)
+function inTarget(t, S, p) {
   if (!p) return false;
   if (t.type === "center") return p.frac <= HUB_FRAC;
   if (t.type === "sector") return p.frac > HUB_FRAC && Math.abs(wrap180(p.ang - (t.sector - 1) * 45)) <= 22.5;
   if (t.type === "shape") return inPolygon(polar(Math.min(p.frac, 1.06) * R_OUT, p.ang), shapePoints(t));
-  if (t.yaw0 == null || p.yaw == null) return false;
-  return Math.abs(p.yaw - t.yaw0 - 90 * t.dir) <= MODES[game.modeKey].turnTol;
+  if (S.yaw0 == null || p.yaw == null) return false;
+  return Math.abs(p.yaw - S.yaw0 - 90 * t.dir) <= MODES[game.modeKey].turnTol;
 }
 function startGame(useBoard) {
   menuErr("");
+  const ps = act();
   if (useBoard) {
-    if (!board.connected) { menuErr(tr("err.needBoard")); return; }
-    if (!board.tilt) { menuErr(tr("err.noTilt")); return; }
-    if (!cal) { startCalib(() => startGame(true)); return; }
+    if (!ps.every(pl => pl.board.connected)) { menuErr(tr(ps.length > 1 ? "err.needBoards" : "err.needBoard")); return; }
+    if (!ps.every(pl => pl.board.tilt)) { menuErr(tr("err.noTilt")); return; }
+    const todo = ps.find(pl => !pl.cal);   // boards not calibrated yet: one after the other, then the game
+    if (todo) { startCalib(todo, () => startGame(true)); return; }
   }
   sfx.click();
   game.useBoard = useBoard;
-  const hasYaw = useBoard ? board.yaw != null : true;
+  const hasYaw = useBoard ? ps.every(pl => pl.board.yaw != null) : true;
   game.tasks = makeTasks(TASKS_PER_GAME, hasYaw, rng(Date.now()));
-  Object.assign(game, { idx: -1, task: null, results: [], total: 0, between: 0, mode: "countdown", cd: 3 });
-  if (!useBoard) Object.assign(kb, { p: 0, r: 0, bp: 0, br: 0, yaw: 0 });
+  Object.assign(game, { idx: -1, task: null, results: [], between: 0, mode: "countdown", cd: 3 });
+  for (const pl of ps) {
+    Object.assign(pl, { st: null, total: 0, out: false, outInfo: null, rimFlash: 0 });
+    if (!useBoard) Object.assign(pl.kb, { p: 0, r: 0, bp: 0, br: 0, yaw: 0, rimDown: false });
+  }
   $("menu").hidden = true; $("results").hidden = true;
   $("note").textContent = "";
-  setPanel("3", tr(useBoard ? "cd.board" : "cd.keys"));
-  $("count").textContent = tr("taskN", { i: 0, n: TASKS_PER_GAME }); $("total").textContent = fmt(0);
+  setPanel("3", tr(useBoard ? "cd.board" : ps.length > 1 ? "cd.keys2" : "cd.keys"));
+  $("count").textContent = tr("taskN", { i: 0, n: TASKS_PER_GAME });
+  $("total").textContent = ps.length > 1 ? "" : fmt(0);
+  buildPls();
   sfx.tick();
 }
 function countdownTick(dt) {
@@ -817,22 +947,31 @@ function countdownTick(dt) {
 function nextTask() {
   game.idx++;
   if (game.idx >= game.tasks.length) return finish();
-  const p = game.pose;
-  game.task = Object.assign({}, game.tasks[game.idx], { t: 0, hold: 0, fines: 0, rims: 0, lastRim: -9, inside: false,
-                                                       yaw0: p && p.yaw != null ? p.yaw : null });
+  game.task = Object.assign({}, game.tasks[game.idx], { t: 0, shown: null });
+  for (const pl of act()) {
+    const p = pl.pose;
+    pl.st = pl.out ? null : { hold: 0, fines: 0, rims: 0, lastRim: -9, inside: false, done: null, time: 0, dq: false,
+                              yaw0: p && p.yaw != null ? p.yaw : null };
+  }
   const [title, sub] = taskText(game.task);
   setPanel(title, sub);
   $("title").className = "title";
   $("count").textContent = tr("taskN", { i: game.idx + 1, n: game.tasks.length });
   $("note").textContent = "";
+  updatePls();
 }
-function playTick(dt, p) {
+function playTick(dt) {
   if (game.between > 0) { game.between -= dt; if (game.between <= 0) nextTask(); return; }
-  const T = game.task, M = MODES[game.modeKey];
-  if (T.yaw0 == null && p && p.yaw != null) T.yaw0 = p.yaw;
+  const T = game.task, M = MODES[game.modeKey], ps = act();
   T.t += dt;
-  T.inside = inTarget(T, p);
-  T.hold = T.inside ? T.hold + dt : Math.max(0, T.hold - 2 * dt);
+  for (const pl of ps) {
+    const S = pl.st, p = pl.pose;
+    if (!S || S.done != null) continue;
+    if (S.yaw0 == null && p && p.yaw != null) S.yaw0 = p.yaw;
+    S.inside = inTarget(T, S, p);
+    S.hold = S.inside ? S.hold + dt : Math.max(0, S.hold - 2 * dt);
+    if (S.hold >= holdFor(T)) playerDone(pl, true);
+  }
   setBar(1 - T.t / M.limit, T.t / M.limit > 0.7);
   // seconds left: big number in the panel, spoken from 9 down
   const left = Math.max(0, Math.ceil(M.limit - T.t));
@@ -841,85 +980,156 @@ function playTick(dt, p) {
     setSecs(left);
     if (left <= 9 && left > 0 && T.t > 0.05) say(String(left));
   }
-  $("total").textContent = fmt(game.total + T.t + T.fines);
-  if (T.hold >= holdFor(T)) endTask(true);
-  else if (T.t >= M.limit) endTask(false);
+  if (ps.length === 1) { const S = ps[0].st; $("total").textContent = fmt(ps[0].total + (S && S.done == null ? T.t + S.fines : 0)); }
+  else updatePls();
+  const open = ps.filter(pl => pl.st && pl.st.done == null);
+  if (!open.length) endTask();
+  else if (T.t >= M.limit) { open.forEach(pl => playerDone(pl, false)); endTask(); }
 }
-function endTask(done) {
-  const T = game.task, M = MODES[game.modeKey];
-  const time = (done ? T.t : M.limit + MISS_FINE) + T.fines;
-  game.results.push({ task: T, done, time, fines: T.fines });
-  game.total += time;
-  T.inside = false;
+// one player is through this task (done = made it, false = ran out of time)
+function playerDone(pl, done) {
+  const T = game.task, S = pl.st;
+  S.done = done; S.inside = false;
+  S.time = (done ? T.t : MODES[game.modeKey].limit + MISS_FINE) + S.fines;
+  pl.total += S.time;
+  if (done && game.nPlayers > 1) { if (T.shape === "cat") sfx.meow(); else sfx.win(); }   // two players: each hears their own finish
+}
+function taskEntry(T) {
+  return { task: T, r: act().map(pl => pl.st ? { done: pl.st.done === true, time: pl.st.time, fines: pl.st.fines, rims: pl.st.rims, dq: pl.st.dq }
+                                             : { out: true }) };
+}
+// everyone is through this task
+function endTask() {
+  const T = game.task, ps = act();
+  game.results.push(taskEntry(T));
   setBar(0); setSecs(null);
   shush();
-  $("total").textContent = fmt(game.total);
-  if (done) { sfx.win(); setPanel("✓ " + fmt(T.t), T.fines ? tr("rimFine", { s: T.fines }) : tr("nice")); $("title").className = "title good"; }
-  else { sfx.lose(); setPanel(tr("missed"), tr("missFine", { s: MISS_FINE })); $("title").className = "title bad"; }
+  if (ps.length === 1) {
+    const S = ps[0].st;
+    $("total").textContent = fmt(ps[0].total);
+    if (S.done) { if (T.shape === "cat") sfx.meow(); else sfx.win(); setPanel("✓ " + fmt(S.time - S.fines), S.fines ? tr("rimFine", { s: S.fines }) : tr("nice")); $("title").className = "title good"; }
+    else { sfx.lose(); setPanel(tr("missed"), tr("missFine", { s: MISS_FINE })); $("title").className = "title bad"; }
+  } else {
+    const inGame = ps.filter(pl => pl.st && !pl.st.dq), ok = inGame.filter(pl => pl.st.done).sort((a, b) => a.st.time - b.st.time);
+    if (inGame.some(pl => !pl.st.done)) sfx.lose();
+    const title = !ok.length ? tr("missed") : inGame.length > 1 ? tr("first", { p: ok[0].name }) : "✓ " + fmt(ok[0].st.time);
+    const sub = ps.map(pl => pl.name + " " + (!pl.st || pl.st.dq ? tr("pl.out") : pl.st.done ? fmt(pl.st.time) : tr("pl.missed"))).join(" · ");
+    setPanel(title, sub); $("title").className = "title " + (ok.length ? "good" : "bad");
+    updatePls();
+  }
   game.between = BETWEEN;
 }
-function onRim(n) {
-  if (game.mode === "calib") return calibTouch(n);
+function onRim(pl, n) {
+  if (game.mode === "calib") { if (pl === calib.pl) calibTouch(n); return; }
+  if (!act().includes(pl)) return;
   // name the slice from where the player stands (the board's own sector number n can differ)
-  if (game.useBoard && game.pose && game.pose.mag > 3) n = 1 + Math.round(game.pose.ang / 45) % 8;
-  if (game.mode === "play" && game.dq) return disqualify(n);   // option: any rim touch ends the game
+  if (game.useBoard && pl.pose && pl.pose.mag > 3) n = 1 + Math.round(pl.pose.ang / 45) % 8;
+  if (game.mode === "play" && game.dq) { if (!pl.out) disqualify(pl, n); return; }   // option: a rim touch puts the player out
   if (game.mode !== "play" || !game.task || game.between > 0 || !MODES[game.modeKey].rim) return;
-  const T = game.task;
-  if (T.t - T.lastRim < 0.8) return;   // one touch, not every bounce
-  T.lastRim = T.t; T.fines += RIM_FINE; T.rims++; T.hold = 0;
-  game.rimFlash = 0.5; game.rimSector = n;
-  $("note").textContent = tr("note.rim", { n, s: RIM_FINE });
+  const S = pl.st, T = game.task;
+  if (!S || S.done != null) return;
+  if (T.t - S.lastRim < 0.8) return;   // one touch, not every bounce
+  S.lastRim = T.t; S.fines += RIM_FINE; S.rims++; S.hold = 0;
+  pl.rimFlash = 0.5; pl.rimSector = n;
+  $("note").textContent = (game.nPlayers > 1 ? pl.name + ": " : "") + tr("note.rim", { n, s: RIM_FINE });
   sfx.rim();
 }
 function bestKey(modeKey, dq, useBoard) { return "tasksBest:" + modeKey + (dq ? ":dq" : "") + (useBoard ? "" : ":keys"); }
-function disqualify(n) {
-  const T = game.task, idx = game.idx;
+// "rim = disqualified": this player is out; the game ends when nobody is left
+function disqualify(pl, n) {
+  const T = game.task, running = T && game.between <= 0;
+  pl.out = true; pl.outInfo = { n, idx: game.idx, task: T };
+  pl.rimFlash = 1.5; pl.rimSector = n;
+  if (pl.st && pl.st.done == null) Object.assign(pl.st, { done: false, dq: true, inside: false });
+  tone(160, 0.6, 0.3); buzz([300, 80, 300]);
+  if (act().some(q => !q.out)) {   // two players: the other one plays on
+    $("note").textContent = tr("note.out", { p: pl.name, n });
+    updatePls();
+    return;
+  }
+  if (running) game.results.push(taskEntry(T));
   game.mode = "done"; game.task = null; game.between = 0;
   setSecs(null); shush();
-  game.rimFlash = 1.5; game.rimSector = n;
-  tone(160, 0.6, 0.3); buzz([300, 80, 300]);
   setPanel(tr("disqualified"), tr("dq.panel", { n })); $("title").className = "title bad"; setBar(0);
-  $("rTitle").textContent = tr("disqualified");
-  $("rScore").textContent = "DNF"; $("rScore").classList.add("dq");
-  $("rBest").textContent = tr("dq.detail", { n, i: idx + 1, total: game.tasks.length, task: T ? " (" + taskText(T)[0] + ")" : "" });
-  listResults(T ? { task: T, dq: true } : null);
+  fillResults();
   setTimeout(() => { if (game.mode === "done") $("results").hidden = false; }, 1200);   // let the red flash show first
-}
-function listResults(extra) {
-  const ol = $("rList"); ol.innerHTML = "";
-  game.results.concat(extra ? [extra] : []).forEach((r, i) => {
-    const li = document.createElement("li");
-    li.innerHTML = '<span class="n"></span><span></span><span class="t"></span>';
-    li.children[0].textContent = i + 1;
-    li.children[1].textContent = taskText(r.task)[0] + (r.fines ? tr("list.rim", { k: r.task.rims }) : "");
-    li.children[2].textContent = r.dq ? tr("list.out") : r.done ? fmt(r.time) : tr("list.missed");
-    if (!r.done) li.children[2].classList.add("miss");
-    ol.appendChild(li);
-  });
 }
 function finish() {
   game.mode = "done"; game.task = null;
   setSecs(null);
-  $("rScore").classList.remove("dq");
-  const key = bestKey(game.modeKey, game.dq, game.useBoard);
-  const best = parseFloat(load(key));
-  const isBest = !(best <= game.total);
-  if (isBest) store(key, game.total.toFixed(1));
-  const misses = game.results.filter(r => !r.done).length;
-  $("rTitle").textContent = tr(isBest ? "newBest" : "finished");
-  $("rScore").textContent = fmt(game.total);
-  $("rBest").textContent = tr("mode." + game.modeKey) + (game.dq ? tr("res.dq") : "") + (game.useBoard ? "" : tr("res.kb")) + " · " +
-    (isBest ? (best ? tr("res.oldBest", { t: fmt(best) }) : tr("res.first")) : tr("res.best", { t: fmt(best) })) +
-    " · " + (misses ? tr("res.missed", { k: misses }) : tr("res.none"));
-  listResults(null);
-  $("results").hidden = false;
   setPanel(tr("done"), ""); setBar(0);
+  updatePls();
+  const isBest = fillResults();
+  $("results").hidden = false;
   if (isBest) sfx.record();
+}
+// the results sheet; true when this game set a new best time
+function fillResults() {
+  const ps = act(), key = bestKey(game.modeKey, game.dq, game.useBoard), best = parseFloat(load(key));
+  const fin = ps.filter(pl => !pl.out).sort((a, b) => a.total - b.total), top = fin[0];
+  const isBest = !!top && !(best <= top.total);
+  if (isBest) store(key, top.total.toFixed(1));
+  const rules = tr("mode." + game.modeKey) + (game.dq ? tr("res.dq") : "") + (game.useBoard ? "" : tr("res.kb"));
+  const bestTxt = isBest ? (best ? tr("res.oldBest", { t: fmt(best) }) : tr("res.first")) : best ? tr("res.best", { t: fmt(best) }) : "";
+  const misses = k => game.results.filter(r => r.r[k] && !r.r[k].out && !r.r[k].dq && !r.r[k].done).length;
+  const missTxt = k => misses(k) ? tr("res.missed", { k: misses(k) }) : tr("res.none");
+  $("rScore").hidden = ps.length > 1; $("rDuo").hidden = ps.length < 2;
+  if (ps.length === 1) {
+    const pl = ps[0];
+    if (pl.out) {
+      const o = pl.outInfo;
+      $("rTitle").textContent = tr("disqualified");
+      $("rScore").textContent = "DNF"; $("rScore").classList.add("dq");
+      $("rBest").textContent = tr("dq.detail", { n: o.n, i: o.idx + 1, total: game.tasks.length, task: o.task ? " (" + taskText(o.task)[0] + ")" : "" });
+    } else {
+      $("rTitle").textContent = tr(isBest ? "newBest" : "finished");
+      $("rScore").textContent = fmt(pl.total); $("rScore").classList.remove("dq");
+      $("rBest").textContent = rules + " · " + bestTxt + " · " + missTxt(0);
+    }
+  } else {
+    const draw = fin.length > 1 && Math.abs(fin[0].total - fin[1].total) < 0.05;
+    $("rTitle").textContent = !top ? tr("disqualified") : draw ? tr("draw") : tr("res.wins", { p: top.name });
+    const duo = $("rDuo"); duo.innerHTML = "";
+    ps.forEach((pl, k) => {
+      const e = document.createElement("div"); e.className = "who p" + (pl.i + 1) + (pl === top && !draw ? " win" : "");
+      e.innerHTML = '<span class="chip"></span><div class="score"></div><div class="muted"></div>';
+      e.children[0].textContent = pl.name;
+      e.children[1].textContent = pl.out ? "DNF" : fmt(pl.total);
+      e.children[1].classList.toggle("dq", pl.out);
+      e.children[2].textContent = pl.out ? tr("res.outAt", { i: pl.outInfo.idx + 1, n: pl.outInfo.n }) : missTxt(k);
+      duo.appendChild(e);
+    });
+    $("rBest").textContent = rules + (top ? " · " + (isBest ? tr("newBest") + " " : "") + bestTxt : "");
+  }
+  listResults();
+  return isBest;
+}
+function listResults() {
+  const ol = $("rList"), two = game.nPlayers > 1; ol.innerHTML = "";
+  if (two) {   // header: whose column is whose
+    const li = document.createElement("li"); li.className = "two head";
+    li.innerHTML = '<span></span><span></span>' + act().map(pl => '<span class="t"><span class="chip p' + (pl.i + 1) + '">' + pl.name + '</span></span>').join("");
+    ol.appendChild(li);
+  }
+  game.results.forEach((res, i) => {
+    const li = document.createElement("li"); if (two) li.className = "two";
+    li.innerHTML = '<span class="n"></span><span></span>';
+    li.children[0].textContent = i + 1;
+    const r0 = res.r[0];
+    li.children[1].textContent = taskText(res.task)[0] + (!two && r0.fines ? tr("list.rim", { k: r0.rims }) : "");
+    for (const r of res.r) {
+      const s = document.createElement("span"); s.className = "t";
+      s.textContent = r.out ? "–" : r.dq ? tr("list.out") : r.done ? fmt(r.time) : tr("list.missed");
+      if (!r.done && !r.out) s.classList.add("miss");
+      li.appendChild(s);
+    }
+    ol.appendChild(li);
+  });
 }
 function toMenu(msg) {
   game.mode = "menu"; game.task = null;
   setSecs(null); shush();
-  $("results").hidden = true; $("menu").hidden = false;
+  $("results").hidden = true; $("menu").hidden = false; $("pls").hidden = true;
   setPanel(tr("ready"), ""); setBar(0); $("count").textContent = tr("taskDash"); $("total").textContent = fmt(0);
   menuErr(msg);
   updateMenu();
@@ -935,10 +1145,44 @@ function setSecs(n) {
 }
 function setBar(f, low) { $("bar").style.width = clamp(f, 0, 1) * 100 + "%"; $("bar").classList.toggle("low", !!low); }
 function menuErr(m) { $("menuErr").textContent = m || ""; $("menuErr").hidden = !m; }
+// two players: a strip with each player's total and how this task went
+function buildPls() {
+  const box = $("pls"); box.innerHTML = "";
+  box.hidden = game.nPlayers < 2;
+  for (const pl of players) pl.plEl = null;
+  if (box.hidden) return;
+  for (const pl of act()) {
+    const e = document.createElement("span"); e.className = "pl p" + (pl.i + 1);
+    e.innerHTML = '<span class="chip"></span><span class="tot"></span><span class="st"></span>';
+    e.children[0].textContent = pl.name;
+    pl.plEl = e; box.appendChild(e);
+  }
+  updatePls();
+}
+function updatePls() {
+  if (game.nPlayers < 2) return;
+  const T = game.task;
+  for (const pl of act()) {
+    if (!pl.plEl) continue;
+    const S = pl.st, run = S && S.done == null && T && game.mode === "play" && game.between <= 0;
+    pl.plEl.children[1].textContent = fmt(pl.total + (run ? T.t + S.fines : 0));
+    const st = pl.plEl.children[2];
+    st.textContent = pl.out ? tr("pl.out") : S && S.done === true ? "✓" : S && S.done === false ? "✗" : "";
+    st.className = "st" + (pl.out || (S && S.done === false) ? " bad" : S && S.done ? " good" : "");
+  }
+}
 function updateMenu() {
-  $("connect").textContent = tr(board.connected ? "connectOther" : "connect");
-  $("calibrate").hidden = !(board.connected && board.tilt);
-  $("calInfo").textContent = calSummary();
+  for (const s of document.querySelectorAll(".slot")) {
+    const pl = players[+s.dataset.slot], b = pl.board;
+    s.hidden = pl.i >= game.nPlayers;
+    s.querySelector(".chip").hidden = game.nPlayers < 2;
+    s.querySelector(".connect").textContent = tr(b.connected ? "connectOther" : "connect");
+    s.querySelector(".calibrate").hidden = !(b.connected && b.tilt);
+    s.querySelector(".calInfo").textContent = calSummary(pl);
+  }
+  for (const b of document.querySelectorAll("[data-players]")) b.setAttribute("aria-pressed", +b.dataset.players === game.nPlayers);
+  $("sharedRow").hidden = game.nPlayers < 2;
+  $("shared").checked = game.shared;
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", b.dataset.mode === game.modeKey);
   $("dq").checked = game.dq;
   $("voice").checked = game.voice;
@@ -951,12 +1195,14 @@ function updateMenu() {
     if (b) parts.push(tr("bests.item", { mode: tr("mode." + k) + (game.dq ? tr("bests.dq") : ""), t: fmt(b) }));
   }
   $("bests").textContent = parts.join(" · ");
-  $("start").disabled = !board.connected;
-  $("start").textContent = tr(board.connected ? "start" : "startNeedBoard");
+  const ready = act().every(pl => pl.board.connected);
+  $("start").disabled = !ready;
+  $("start").textContent = tr(ready ? "start" : game.nPlayers > 1 ? "startNeedBoards" : "startNeedBoard");
+  $("keysHint").textContent = tr(game.nPlayers > 1 ? "keysHint2" : "keysHint");
   for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === lang);
 }
 
-// ---------- drawing ----------
+// ---------- drawing (one board picture, or one per player) ----------
 function polar(r, deg) { const a = (deg - 90) * RAD; return [r * Math.cos(a), r * Math.sin(a)]; }
 function el(name, attrs, parent) { const e = document.createElementNS(svgNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
 function wedgePath(i) {
@@ -964,17 +1210,21 @@ function wedgePath(i) {
   const [x0, y0] = polar(R_OUT, a0), [x1, y1] = polar(R_OUT, a1), [x2, y2] = polar(R_IN, a1), [x3, y3] = polar(R_IN, a0);
   return `M${x0},${y0} A${R_OUT},${R_OUT} 0 0 1 ${x1},${y1} L${x2},${y2} A${R_IN},${R_IN} 0 0 0 ${x3},${y3} Z`;
 }
-const ui = {};
-function drawDisc() {
-  const root = $("disc"); root.innerHTML = "";
+const discs = [{ svg: "disc", on: true }, { svg: "disc2", on: false }];
+function drawDiscs() { discs.forEach(drawDisc); }
+function drawDisc(d) {
+  const root = $(d.svg); root.innerHTML = "";
+  const ui = d.ui = {};
+  Object.assign(d, { x: [0, 0], y: [0, 0], spin: 0, shapeFor: null });
   ui.guide = el("g", {}, root);
   ui.guidePath = el("path", { class: "guide" }, ui.guide);
   ui.guideHead = el("path", { class: "guide-head" }, ui.guide);
-  const prR = R_OUT + 17;
-  ui.prog = el("circle", { cx: 0, cy: 0, r: prR, class: "prog", transform: "rotate(-90)" }, root);
-  ui.progLen = 2 * Math.PI * prR;
-  ui.prog.setAttribute("stroke-dasharray", ui.progLen);
-  ui.spin = el("g", {}, root);   // everything on the board; turns with the board during a turn task
+  ui.progs = [0, 1].map(k => {   // hold rings: one per player on this picture
+    const r = R_OUT + 17 + k * 13, c = el("circle", { cx: 0, cy: 0, r, class: "prog", transform: "rotate(-90)" }, root);
+    c.len = 2 * Math.PI * r; c.setAttribute("stroke-dasharray", c.len);
+    return c;
+  });
+  ui.spin = el("g", {}, root);   // everything on the board; turns with the board during a turn task (one player per picture)
   el("text", { x: 0, y: -230, class: "front" }, ui.spin).textContent = tr("front");
   ui.wedges = []; ui.labels = [];
   for (let i = 0; i < 8; i++) {
@@ -985,32 +1235,39 @@ function drawDisc() {
   ui.rim = el("circle", { cx: 0, cy: 0, r: R_OUT + 6, class: "rim" }, ui.spin);
   ui.hub = el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, ui.spin);
   ui.shape = el("polygon", { class: "shape", points: "" }, ui.spin);   // shape tasks: drawn over the slices, under the dot
-  ui.line = el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line" }, ui.spin);
-  ui.dot = el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot" }, ui.spin);
+  // both players on one picture: during a turn task each player's own "front" shows as a hand, as the picture can't turn for both
+  ui.hands = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "hand p" + (j + 1) }, root));
+  ui.lines = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line p" + (j + 1) }, ui.spin));
+  ui.dots = [0, 1].map(j => el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot p" + (j + 1) }, ui.spin));
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
 }
-const view = { x: 0, y: 0, spin: 0 };
-function render(dt, p) {
-  const T = game.task, playing = game.mode === "play" && T && game.between <= 0;
-  const calibrating = game.mode === "calib";
-  // dot (smoothed: the board sends 25 tilts a second)
-  const calS = calibrating ? calStep() : "";
-  const showDot = p && (!calibrating || calS === "around");   // before that the directions aren't known yet
-  if (showDot) {
-    const [x, y] = polar(Math.min(p.frac, 1.06) * R_OUT, p.ang);
-    const k = Math.min(1, dt * 18);
-    view.x += (x - view.x) * k; view.y += (y - view.y) * k;
+// draw one board picture with these players on it
+function render(dt, d, plist) {
+  const ui = d.ui, T = game.task, playing = game.mode === "play" && T && game.between <= 0;
+  const calibrating = game.mode === "calib", calS = calibrating ? calStep() : "";
+  const two = game.nPlayers > 1 && !calibrating;
+  // dots (smoothed: the board sends 25 tilts a second); before the "around" step the directions aren't known yet
+  for (let j = 0; j < 2; j++) {
+    const pl = players[j], p = pl.pose;
+    const show = plist.includes(pl) && p && (!calibrating || calS === "around") && !(pl.out && game.mode === "play");
+    if (show) {
+      const [x, y] = polar(Math.min(p.frac, 1.06) * R_OUT, p.ang), k = Math.min(1, dt * 18);
+      d.x[j] += (x - d.x[j]) * k; d.y[j] += (y - d.y[j]) * k;
+    }
+    ui.dots[j].style.display = ui.lines[j].style.display = show ? "" : "none";
+    ui.dots[j].setAttribute("cx", d.x[j]); ui.dots[j].setAttribute("cy", d.y[j]);
+    ui.lines[j].setAttribute("x2", d.x[j]); ui.lines[j].setAttribute("y2", d.y[j]);
   }
-  ui.dot.style.display = ui.line.style.display = showDot ? "" : "none";
-  ui.dot.setAttribute("cx", view.x); ui.dot.setAttribute("cy", view.y);
-  ui.line.setAttribute("x2", view.x); ui.line.setAttribute("y2", view.y);
-  // sectors / hub
+  // the target lights green when everyone still working on it is inside
+  const open = playing ? plist.filter(pl => pl.st && pl.st.done == null) : [];
+  // (a picture whose players have all finished the task stays green until the next task)
+  const allIn = open.length > 0 ? open.every(pl => pl.st.inside) : playing && plist.some(pl => pl.st && pl.st.done === true);
   for (let i = 0; i < 8; i++) {
     const target = (playing && T.type === "sector" && T.sector === i + 1) ||
                    (calibrating && !calib.back && ((calS === "fwd" && i === 0) || (calS === "right" && i === 2)));
     const done = calibrating && calS === "around" && !!calib.rims[i];
-    const hit = game.rimFlash > 0 && game.rimSector === i + 1;
-    const inside = target && playing && T.inside;
+    const hit = plist.some(pl => pl.rimFlash > 0 && pl.rimSector === i + 1);
+    const inside = target && playing && allIn;
     ui.wedges[i].classList.toggle("target", target && !inside);
     ui.wedges[i].classList.toggle("inside", inside);
     ui.wedges[i].classList.toggle("done", done);
@@ -1021,29 +1278,32 @@ function render(dt, p) {
   const shapeT = playing && T.type === "shape";
   ui.shape.style.display = shapeT ? "" : "none";
   if (shapeT) {
-    if (ui.shapeFor !== T) {   // a new shape task (each task is a new object, also in the next game): place its outline once
+    if (d.shapeFor !== T) {   // a new shape task (each task is a new object, also in the next game): place its outline once
       ui.shape.setAttribute("points", shapePoints(T).map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
-      ui.shapeFor = T;
+      d.shapeFor = T;
     }
-    ui.shape.classList.toggle("inside", T.inside);
+    ui.shape.classList.toggle("inside", allIn);
   }
   const hubT = playing && T.type === "center";
-  ui.hub.classList.toggle("target", hubT && !T.inside);
-  ui.hub.classList.toggle("inside", hubT && T.inside);
-  if (game.rimFlash > 0) game.rimFlash -= dt;
-  ui.rim.classList.toggle("hit", game.rimFlash > 0);
-  // hold progress ring
-  let prog = 0;
-  if (playing) prog = T.hold / holdFor(T);
-  else if (game.between > 0 && game.results.length && game.results[game.results.length - 1].done) prog = 1;
-  ui.prog.setAttribute("stroke-dashoffset", ui.progLen * (1 - clamp(prog, 0, 1)));
-  ui.prog.style.display = prog > 0 ? "" : "none";
-  // turn task: the board picture turns with the board; a yellow arrow shows where FRONT has to go
-  const turning = playing && T.type === "turn";
+  ui.hub.classList.toggle("target", hubT && !allIn);
+  ui.hub.classList.toggle("inside", hubT && allIn);
+  ui.rim.classList.toggle("hit", plist.some(pl => pl.rimFlash > 0));
+  // hold rings (full once that player has done the task, until the next task)
+  for (let k = 0; k < 2; k++) {
+    const pl = plist[k], ring = ui.progs[k];
+    let prog = 0;
+    if (pl && game.mode === "play" && T && pl.st) prog = pl.st.done === true ? 1 : pl.st.done === false ? 0 : pl.st.hold / holdFor(T);
+    ring.setAttribute("stroke-dashoffset", ring.len * (1 - clamp(prog, 0, 1)));
+    ring.style.display = prog > 0 ? "" : "none";
+    ring.setAttribute("class", "prog" + (two && pl ? " p" + (pl.i + 1) : ""));
+  }
+  // turn task: with one player on the picture it turns with the board; a yellow arrow shows where FRONT has to go
+  const turning = playing && T.type === "turn", solo = plist.length === 1 ? plist[0] : null;
+  const turned = pl => pl.st && pl.st.yaw0 != null && pl.pose && pl.pose.yaw != null ? pl.pose.yaw - pl.st.yaw0 : null;
   let spinTarget = 0;
-  if (turning && T.yaw0 != null && p && p.yaw != null) spinTarget = -clamp(p.yaw - T.yaw0, -200, 200);
-  view.spin += (spinTarget - view.spin) * Math.min(1, dt * (turning ? 20 : 6));
-  ui.spin.setAttribute("transform", "rotate(" + view.spin.toFixed(1) + ")");
+  if (turning && solo && turned(solo) != null) spinTarget = -clamp(turned(solo), -200, 200);
+  d.spin += (spinTarget - d.spin) * Math.min(1, dt * (turning ? 20 : 6));
+  ui.spin.setAttribute("transform", "rotate(" + d.spin.toFixed(1) + ")");
   ui.guide.style.display = turning ? "" : "none";
   if (turning) {
     const RG = R_OUT + 52, end = -90 * T.dir;
@@ -1052,28 +1312,51 @@ function render(dt, p) {
     const [hx, hy] = polar(RG, end), [ax, ay] = polar(RG - 16, end - 10 * Math.sign(end)), [bx, by] = polar(RG + 16, end - 10 * Math.sign(end));
     ui.guideHead.setAttribute("d", `M${hx},${hy} L${ax},${ay} L${bx},${by} Z`);
   }
-  // middle text: degrees turned during a turn task, the tilt while calibrating (the dot is hidden then);
+  for (let j = 0; j < 2; j++) {   // hands: both players on one picture during a turn task
+    const pl = players[j], a = turning && !solo && plist.includes(pl) && !pl.out ? turned(pl) : null;
+    ui.hands[j].style.display = a == null ? "none" : "";
+    if (a != null) {
+      const [x0, y0] = polar(R_IN + 4, -a), [x1, y1] = polar(R_OUT - 4, -a);
+      ui.hands[j].setAttribute("x1", x0); ui.hands[j].setAttribute("y1", y0);
+      ui.hands[j].setAttribute("x2", x1); ui.hands[j].setAttribute("y2", y1);
+    }
+  }
+  // middle text: degrees turned during a turn task (one player), the tilt while calibrating (the dot is hidden then);
   // otherwise nothing, so the middle circle stays clear for the dot
-  if (turning && T.yaw0 != null && p && p.yaw != null) ui.deg.textContent = Math.abs(Math.round(p.yaw - T.yaw0)) + "°";
-  else ui.deg.textContent = calibrating && p ? Math.round(p.mag) + "°" : "";
+  if (turning && solo && turned(solo) != null) ui.deg.textContent = Math.abs(Math.round(turned(solo))) + "°";
+  else ui.deg.textContent = calibrating && solo && solo.pose ? Math.round(solo.pose.mag) + "°" : "";
 }
 
 // ---------- main loop ----------
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  const p = (game.mode === "menu" && !game.useBoard && !board.tilt) ? null : readPose(dt);
-  game.pose = p;
+  const ps = game.mode === "calib" ? [calib.pl] : act();
+  for (const pl of players) {
+    pl.pose = ps.includes(pl) && !(game.mode === "menu" && !game.useBoard && !pl.board.tilt) ? readPose(pl, dt) : null;
+    if (pl.rimFlash > 0) pl.rimFlash -= dt;
+  }
   if (game.mode === "calib") calibTick(dt);
   else if (game.mode === "countdown") countdownTick(dt);
-  else if (game.mode === "play") playTick(dt, p);
-  render(dt, p);
+  else if (game.mode === "play") playTick(dt);
+  // two players, "one picture each": the second picture next to the first
+  const sep = ps.length > 1 && !game.shared;
+  if (sep !== discs[1].on) { discs[1].on = sep; $("disc2").style.display = sep ? "" : "none"; }
+  render(dt, discs[0], sep ? [ps[0]] : ps);
+  if (sep) render(dt, discs[1], [ps[1]]);
   requestAnimationFrame(frame);
 }
 
 // ---------- buttons ----------
-$("connect").addEventListener("click", connect);
-$("calibrate").addEventListener("click", () => startCalib(null));
+for (const s of document.querySelectorAll(".slot")) {
+  const pl = players[+s.dataset.slot];
+  s.querySelector(".connect").addEventListener("click", () => connect(pl));
+  s.querySelector(".calibrate").addEventListener("click", () => startCalib(pl, null));
+}
+for (const b of document.querySelectorAll("[data-players]")) b.addEventListener("click", () => {
+  game.nPlayers = +b.dataset.players; store("tasksPlayers", String(game.nPlayers)); sfx.click(); updateStatus(); updateMenu();
+});
+$("shared").addEventListener("change", () => { game.shared = $("shared").checked; store("tasksShared", game.shared ? "1" : "0"); sfx.click(); });
 $("start").addEventListener("click", () => startGame(true));
 $("keys").addEventListener("click", () => startGame(false));
 $("again").addEventListener("click", () => startGame(game.useBoard));
@@ -1099,10 +1382,15 @@ if (docEl.requestFullscreen) {
   });
   document.addEventListener("fullscreenchange", () => { $("full").textContent = tr(document.fullscreenElement ? "exitFull" : "full"); });
 }
-// test hook: feed board messages without Bluetooth (simulated board)
+// test hook: simulated boards without Bluetooth (slot 0 = player 1, 1 = player 2)
 window.__sim = {
-  connect(name) { board.device = { name: name || "BalanceBoard-SIM", gatt: { connected: true, disconnect() {} } }; board.connected = true; setStatus(board.device.name, true); cal = loadCal(); updateMenu(); },
-  msg: onMessage, game, board, get cal() { return cal; }
+  connect(name, slot) {
+    const pl = players[slot || 0];
+    pl.board.device = { id: "sim" + (slot || 0), name: name || "BalanceBoard-SIM", gatt: { connected: true, disconnect() {} } };
+    pl.board.connected = true; pl.cal = loadCal(pl); updateStatus(); updateMenu();
+  },
+  msg(m, slot) { onMessage(players[slot || 0], m); },
+  game, players, board: players[0].board, get cal() { return players[0].cal; }
 };
 // ---------- language switch ----------
 function setLang(l) {
@@ -1114,11 +1402,10 @@ function setLang(l) {
   for (const e of document.querySelectorAll("[data-i18n-html]")) e.innerHTML = tr(e.dataset.i18nHtml);   // our own text only
   for (const e of document.querySelectorAll("[data-i18n-aria]")) e.setAttribute("aria-label", tr(e.dataset.i18nAria));
   $("full").textContent = tr(document.fullscreenElement ? "exitFull" : "full");
-  if (!board.device) setStatus(tr("noBoard"));
-  else if (!board.connected) setStatus(tr("disconnected"));
+  updateStatus();
   pickVoice();
   loadClips(lang);
-  drawDisc();
+  drawDiscs();
   if (game.mode === "menu") toMenu($("menuErr").hidden ? "" : $("menuErr").textContent);
   updateMenu();
 }
