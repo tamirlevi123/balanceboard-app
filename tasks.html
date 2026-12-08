@@ -269,7 +269,7 @@ const STR = {
     "t.leftSub": "Twist the board a quarter turn to your left.", "t.rightSub": "Twist the board a quarter turn to your right.",
     "t.leftBack": "And back: a quarter turn to your left, to face the screen again.",
     "t.rightBack": "And back: a quarter turn to your right, to face the screen again.",
-    "t.shape.square": "Into the square", "t.shape.triangle": "Into the triangle", "t.shape.cat": "Into the cat",
+    "t.shape.square": "Into the square", "t.shape.triangle": "Into the triangle", "t.shape.cat": "Into the cat", "t.shape.ring": "Into the ring", "t.shapeSub.ring": "Keep the dot inside the yellow ring – anywhere round.",
     "t.shapeSub": "Hold the dot inside the yellow shape.",
     "cd.board": "Step on the board and get balanced…", "cd.keys": "Keyboard: arrows lean, Q / E turn.",
     nice: "Nice!", rimFine: "+{s} s for the rim", missed: "✗ Missed", missFine: "+{s} s",
@@ -326,7 +326,7 @@ const STR = {
     "t.leftSub": "סובבו את הלוח רבע סיבוב שמאלה.", "t.rightSub": "סובבו את הלוח רבע סיבוב ימינה.",
     "t.leftBack": "ובחזרה: רבע סיבוב שמאלה, כדי לעמוד שוב מול המסך.",
     "t.rightBack": "ובחזרה: רבע סיבוב ימינה, כדי לעמוד שוב מול המסך.",
-    "t.shape.square": "לתוך הריבוע", "t.shape.triangle": "לתוך המשולש", "t.shape.cat": "לתוך החתול",
+    "t.shape.square": "לתוך הריבוע", "t.shape.triangle": "לתוך המשולש", "t.shape.cat": "לתוך החתול", "t.shape.ring": "לתוך הטבעת", "t.shapeSub.ring": "החזיקו את הנקודה בתוך הטבעת הצהובה – בכל מקום מסביב.",
     "t.shapeSub": "החזיקו את הנקודה בתוך הצורה הצהובה.",
     "cd.board": "עלו על הלוח ומצאו איזון…", "cd.keys": "מקלדת: חיצים להטיה, Q / E לסיבוב.",
     nice: "יופי!", rimFine: "קנס {s} שניות על הקצה", missed: "✗ פספוס", missFine: "קנס {s} שניות",
@@ -844,6 +844,19 @@ const SHAPES = {
 const SHAPE_KEYS = Object.keys(SHAPES);
 const SHAPE_SIZE = { starter: 68, normal: 54 };   // board-picture units per shape unit (rim = 200)
 // where a shape task's outline is, in board-picture coordinates
+const DOT_R = 16;   // the player's dot (radius, board-picture units)
+// task 7: a ring (empty circle) around the middle, halfway between the middle circle and the rim;
+// its band is twice as wide as the dot (2 x its diameter), and the dot has to stay in the band, anywhere round
+const RING = { mid: (R_IN + R_OUT) / 2, half: 2 * DOT_R };
+function inRing(r) { return Math.abs(r - RING.mid) <= RING.half; }
+// the outline as an SVG path: polygons, or the ring as two circles with a hole (even-odd fill)
+function shapePath(t) {
+  if (t.shape === "ring") {
+    const c = r => `M${r},0 A${r},${r} 0 1 0 ${-r},0 A${r},${r} 0 1 0 ${r},0 Z`;
+    return c(RING.mid + RING.half) + " " + c(RING.mid - RING.half);
+  }
+  return "M" + shapePoints(t).map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" L") + " Z";
+}
 function shapePoints(t) {
   const s = SHAPE_SIZE[game.modeKey], c = Math.cos(t.rot * RAD), si = Math.sin(t.rot * RAD);
   // centre placed so the shape's farthest point reaches t.edge of the way to the rim (out near the rim, not round the middle)
@@ -866,10 +879,11 @@ function makeShape(rnd, prevShape, only) {   // only = this shape (placed at ran
 }
 function makeTasks(n, hasYaw, rnd) {
   // the game always opens the same way: stand still, lean to S8, into a triangle, into the cat (shapes placed at random),
-  // turn left 90 and back right (the game's only turns, so the player faces the screen again); then random tasks
+  // turn left 90 and back right (the game's only turns, so the player faces the screen again), into the ring around the middle; then random tasks
   const list = [{ type: "center" }, { type: "sector", sector: 8 }, makeShape(rnd, "", "triangle"), makeShape(rnd, "", "cat")];
   if (hasYaw) list.push({ type: "turn", dir: 1 }, { type: "turn", dir: -1, back: true });   // +1 = left (counter-clockwise from above)
-  let prevSector = 8, prevShape = "cat";
+  list.push({ type: "shape", shape: "ring" });   // task 7: into the ring around the middle
+  let prevSector = 8, prevShape = "ring";
   while (list.length < n) {
     const prev = list[list.length - 1];
     const r = 0.13 + rnd() * 0.87;   // (0..0.13 used to be a turn; the other tasks keep their old shares)
@@ -890,7 +904,7 @@ function taskText(t) {
   const M = MODES[game.modeKey];
   if (t.type === "center") return [tr("t.center"), tr("t.centerSub", { s: M.hold.center })];
   if (t.type === "sector") return [tr("t.sector", { n: t.sector }), tr(M.rim || game.dq ? "t.sectorSubRim" : "t.sectorSub")];
-  if (t.type === "shape") return [tr("t.shape." + t.shape), tr("t.shapeSub")];
+  if (t.type === "shape") return [tr("t.shape." + t.shape), tr(t.shape === "ring" ? "t.shapeSub.ring" : "t.shapeSub")];
   if (t.back) return t.dir > 0 ? [tr("t.left"), tr("t.leftBack")] : [tr("t.right"), tr("t.rightBack")];
   return t.dir > 0 ? [tr("t.left"), tr("t.leftSub")] : [tr("t.right"), tr("t.rightSub")];
 }
@@ -900,6 +914,7 @@ function inTarget(t, S, p) {
   if (!p) return false;
   if (t.type === "center") return p.frac <= HUB_FRAC;
   if (t.type === "sector") return p.frac > HUB_FRAC && Math.abs(wrap180(p.ang - (t.sector - 1) * 45)) <= 22.5;
+  if (t.type === "shape" && t.shape === "ring") return inRing(Math.min(p.frac, 1.06) * R_OUT);
   if (t.type === "shape") return inPolygon(polar(Math.min(p.frac, 1.06) * R_OUT, p.ang), shapePoints(t));
   if (S.yaw0 == null || p.yaw == null) return false;
   return Math.abs(p.yaw - S.yaw0 - 90 * t.dir) <= MODES[game.modeKey].turnTol;
@@ -1229,11 +1244,11 @@ function drawDisc(d) {
   }
   ui.rim = el("circle", { cx: 0, cy: 0, r: R_OUT + 6, class: "rim" }, ui.spin);
   ui.hub = el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, ui.spin);
-  ui.shape = el("polygon", { class: "shape", points: "" }, ui.spin);   // shape tasks: drawn over the slices, under the dot
+  ui.shape = el("path", { class: "shape", d: "", "fill-rule": "evenodd" }, ui.spin);   // shape tasks: drawn over the slices, under the dot
   // both players on one picture: during a turn task each player's own "front" shows as a hand, as the picture can't turn for both
   ui.hands = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "hand p" + (j + 1) }, root));
   ui.lines = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line p" + (j + 1) }, ui.spin));
-  ui.dots = [0, 1].map(j => el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot p" + (j + 1) }, ui.spin));
+  ui.dots = [0, 1].map(j => el("circle", { cx: 0, cy: 0, r: DOT_R, class: "tilt-dot p" + (j + 1) }, ui.spin));
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
 }
 // draw one board picture with these players on it
@@ -1274,7 +1289,7 @@ function render(dt, d, plist) {
   ui.shape.style.display = shapeT ? "" : "none";
   if (shapeT) {
     if (d.shapeFor !== T) {   // a new shape task (each task is a new object, also in the next game): place its outline once
-      ui.shape.setAttribute("points", shapePoints(T).map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+      ui.shape.setAttribute("d", shapePath(T));
       d.shapeFor = T;
     }
     ui.shape.classList.toggle("inside", allIn);
