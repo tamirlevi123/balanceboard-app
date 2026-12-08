@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#11161a">
+<title>Balance Tasks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Balance Tasks: the same board picture as the main app (8 sectors, hub, tilt dot).
+   The game gives one task at a time: stand still (dot in the middle), lean into a slice,
+   turn left/right 90 degrees. Fastest total time wins. */
+:root {
+  --bg: #f2f4f1; --panel: #ffffff; --fg: #182024; --muted: #5c6a70; --line: #d3d9d6;
+  --sector: #e4e9e5; --sector-edge: #b9c3bf; --copper: #b8693a; --touch: #e0362b; --ok: #2c8c57;
+  --goal: #f2bd3c; --goal-fg: #3a2a00; --pc: #c4621f;
+  --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161a; --panel: #1a2126; --fg: #e8eeec; --muted: #93a2a7; --line: #2c363c;
+    --sector: #232c32; --sector-edge: #3b474e; --copper: #d08550; --touch: #ff4a3d; --ok: #46c27f;
+    --goal: #e0a93a; --goal-fg: #241a00; --pc: #e8833f;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font-body);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px))
+           calc(12px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+  display: flex; flex-direction: column; gap: 10px; min-height: 100dvh;
+}
+header { display: flex; align-items: center; gap: 10px; }
+h1 { font: 700 1.5rem/1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; margin: 0; flex: 1; }
+h2 { font: 700 2rem/1 var(--font-display); text-transform: uppercase; margin: 0; }
+.pill { font: 500 .75rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 5px 9px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.pill.on { color: var(--ok); border-color: var(--ok); }
+.pill.on::before { background: var(--ok); }
+button { font: 600 1rem var(--font-body); border-radius: 12px; padding: 14px 18px; border: 0; cursor: pointer;
+  background: var(--fg); color: var(--bg); }
+button:disabled { opacity: .4; cursor: default; }
+button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); padding: 9px 13px; font-size: .9rem; }
+button.small { padding: 6px 10px; font-size: .8rem; border-radius: 9px; }
+button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+button:focus-visible { outline: 3px solid var(--copper); outline-offset: 2px; }
+.muted { color: var(--muted); font-size: .9rem; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* game screen: task panel + board picture */
+.stage { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-rows: auto minmax(0, 1fr); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.meta { display: flex; justify-content: space-between; font: 500 .85rem var(--font-body); color: var(--muted); letter-spacing: .05em; text-transform: uppercase; }
+.meta .mono { font: 400 1rem var(--font-mono); color: var(--fg); font-variant-numeric: tabular-nums; text-transform: none; }
+.title { font: 700 clamp(2rem, 7vw, 3.4rem)/1 var(--font-display); text-transform: uppercase; letter-spacing: .01em; }
+.title.good { color: var(--ok); } .title.bad { color: var(--touch); }
+.sub { color: var(--muted); min-height: 1.45em; }
+.bar { height: 10px; border-radius: 5px; background: var(--sector); overflow: hidden; }
+.bar > div { height: 100%; width: 0; background: var(--copper); border-radius: 5px; }
+.bar > div.low { background: var(--touch); }
+.note { font: 600 1rem var(--font-body); min-height: 1.45em; color: var(--touch); }
+.discwrap { min-height: 0; display: flex; justify-content: center; align-items: center; }
+svg { width: 100%; height: 100%; max-width: 640px; display: block; overflow: visible; }
+.wedge { fill: var(--sector); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; }
+.wedge.target, .hub.target { fill: var(--goal); animation: pulse .9s ease-in-out infinite alternate; }
+.wedge.inside, .hub.inside, .wedge.done { fill: var(--ok); animation: none; }
+.wedge.rimhit { fill: var(--touch); }
+@keyframes pulse { to { opacity: .55; } }
+.label { font: 700 30px var(--font-display); fill: var(--muted); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.label.lit { fill: var(--goal-fg); } .label.on { fill: #fff; }
+.rim { fill: none; stroke: var(--pc); stroke-width: 12; }
+.rim.hit { stroke: var(--touch); }
+.hub { fill: var(--panel); stroke: var(--sector-edge); stroke-width: 3; transition: fill .12s; }
+.front { font: 600 16px var(--font-body); letter-spacing: .12em; fill: var(--muted); text-anchor: middle; }
+.tilt-line { stroke: var(--pc); stroke-width: 4; stroke-linecap: round; opacity: .55; }
+.tilt-dot { fill: var(--pc); stroke: var(--panel); stroke-width: 4; }
+.tilt-deg { font: 700 34px var(--font-display); fill: var(--fg); text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
+.prog { fill: none; stroke: var(--ok); stroke-width: 7; stroke-linecap: round; }
+.guide { fill: none; stroke: var(--goal); stroke-width: 10; stroke-linecap: round; }
+.guide-head { fill: var(--goal); }
+
+/* menu / results sheets */
+.overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(4px);
+  display: grid; place-items: center; padding: 16px; overflow-y: auto; z-index: 5; }
+.overlay[hidden] { display: none; }
+.sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px; width: min(520px, 100%); display: grid; gap: 14px; }
+.sheet p { margin: 0; }
+.big { width: 100%; font-size: 1.15rem; padding: 16px; }
+.err { color: var(--touch); font-size: .9rem; }
+.list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 40vh; overflow-y: auto; }
+.list li { display: grid; grid-template-columns: 1.8em 1fr auto; gap: 8px; align-items: baseline; }
+.list .n { font: 700 1.1rem var(--font-display); color: var(--muted); }
+.list .t { font: 400 .95rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.list .miss { color: var(--touch); }
+.score { font: 700 4rem/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.kbd { font: 400 .8rem var(--font-mono); }
+.check { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; cursor: pointer; }
+.check input { width: 22px; height: 22px; accent-color: var(--touch); margin: 0; }
+.score.dq { color: var(--touch); }
+
+@media (orientation: landscape) and (min-width: 640px) {
+  .stage { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(260px, .8fr) minmax(0, 1.2fr); }
+  .panel { align-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .wedge, .hub { transition: none; } .wedge.target, .hub.target { animation: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Balance Tasks</h1>
+  <span id="status" class="pill">No board</span>
+  <button id="full" class="secondary small" type="button" hidden>Full screen</button>
+  <button id="menuBtn" class="secondary small" type="button">Menu</button>
+</header>
+
+<main class="stage">
+  <section class="panel" aria-live="polite">
+    <div class="meta"><span id="count">Task –</span><span id="total" class="mono">0.0 s</span></div>
+    <div id="title" class="title">Ready?</div>
+    <div id="sub" class="sub"></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="note" class="note"></div>
+  </section>
+  <div class="discwrap"><svg id="disc" viewBox="-272 -272 544 544" role="img" aria-label="Board seen from above, 8 rim sectors, S1 at the front"></svg></div>
+</main>
+
+<div id="menu" class="overlay">
+  <div class="sheet">
+    <h2>Balance Tasks</h2>
+    <p class="muted">Do what the screen says: <b>stand still</b> (dot in the middle), <b>lean into a slice</b>, or <b>turn the board</b> a quarter left or right. 10 tasks, fastest total time wins.</p>
+    <div class="row">
+      <button id="connect" type="button">Connect board</button>
+      <button id="calibrate" class="secondary" type="button" hidden>Calibrate</button>
+    </div>
+    <p id="calInfo" class="muted"></p>
+    <div class="row" role="group" aria-label="Mode">
+      <button class="secondary" data-mode="starter" type="button">Starter</button>
+      <button class="secondary" data-mode="normal" type="button">Normal</button>
+      <span id="modeInfo" class="muted"></span>
+    </div>
+    <label class="check"><input type="checkbox" id="dq"> Rim touch = disqualified <span class="muted">(game over, no record)</span></label>
+    <p id="bests" class="muted"></p>
+    <p id="menuErr" class="err" hidden></p>
+    <button id="start" class="big" type="button">Start</button>
+    <p class="muted">No board? <button id="keys" class="secondary small" type="button">Play with keyboard</button>
+      <span class="kbd">arrows = lean, Shift+arrow = rim, Q / E = turn left / right</span></p>
+  </div>
+</div>
+
+<div id="results" class="overlay" hidden>
+  <div class="sheet">
+    <h2 id="rTitle">Finished</h2>
+    <div id="rScore" class="score">0.0 s</div>
+    <p id="rBest" class="muted"></p>
+    <ol id="rList" class="list"></ol>
+    <div class="row">
+      <button id="again" class="big" type="button" style="flex:1">Play again</button>
+      <button id="toMenu" class="secondary" type="button">Menu</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";  // board -> phone (notify)
+const RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";  // phone -> board (write)
+const $ = id => document.getElementById(id);
+const svgNS = "http://www.w3.org/2000/svg";
+const RAD = Math.PI / 180;
+
+// ---------- rules ----------
+const R_OUT = 200, R_IN = 62, HUB_FRAC = (R_IN - 6) / R_OUT;   // the middle circle, as a share of the way to the rim
+const TASKS_PER_GAME = 10;
+const MISS_FINE = 5;      // seconds added (on top of the time limit) when a task runs out of time
+const RIM_FINE = 3;       // Normal: seconds added for each rim touch
+const BETWEEN = 0.9;      // pause between tasks (not timed)
+const MODES = {
+  starter: { name: "Starter", rim: false, limit: 15, hold: { center: 3, sector: 1.5, turn: 0.5 }, turnTol: 20,
+             info: "Rim touches don't count. 15 s per task." },
+  normal:  { name: "Normal",  rim: true,  limit: 12, hold: { center: 4, sector: 2,   turn: 0.6 }, turnTol: 12,
+             info: "Rim touch = +3 s. 12 s per task." }
+};
+
+// ---------- storage (falls back to memory when blocked) ----------
+const mem = {};
+function store(k, v) { mem[k] = v; try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { const v = localStorage.getItem(k); if (v !== null) return v; } catch (e) {} return k in mem ? mem[k] : null; }
+
+// ---------- sound ----------
+let audio = null;
+function tone(freq, dur, vol) {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "square"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol || 0.2, audio.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur + 0.01);
+  } catch (e) {}
+}
+function buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+const sfx = {
+  tick: () => tone(660, 0.12),
+  go: () => tone(1320, 0.3, 0.25),
+  done: () => { tone(880, 0.09); setTimeout(() => tone(1320, 0.14), 90); },
+  miss: () => tone(220, 0.4, 0.25),
+  rim: () => { tone(330, 0.25, 0.25); buzz([120, 50, 120]); },
+  click: () => tone(990, 0.05, 0.12)
+};
+
+// ---------- board (one for now) ----------
+const board = { device: null, rx: null, connected: false, tilt: null, yaw: null };
+function setStatus(text, on) { $("status").textContent = text; $("status").classList.toggle("on", !!on); }
+function writeBoard(text) { if (board.rx) board.rx.writeValue(new TextEncoder().encode(text)).catch(() => {}); }
+async function connect() {
+  menuErr("");
+  if (!navigator.bluetooth) { menuErr("This browser can't use Bluetooth. Open the page in Chrome on Android (Bluetooth + Location on)."); return; }
+  sfx.click();
+  let device;
+  try { device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "BalanceBoard" }], optionalServices: [SERVICE] }); }
+  catch (e) { if (e && e.name !== "NotFoundError") menuErr("Couldn't search: " + (e.message || e)); return; }
+  if (board.device && board.device !== device && board.device.gatt.connected) board.device.gatt.disconnect();
+  board.device = device;
+  device.addEventListener("gattserverdisconnected", onDisconnect);
+  setStatus("Connecting…");
+  try {
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(TX);
+    board.rx = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", e => onMessage(new TextDecoder().decode(e.target.value)));
+    await tx.startNotifications();
+    board.connected = true;
+    setStatus(device.name || "Board", true);
+    writeBoard("!");   // LED flashes white: this is the board you picked
+  } catch (e) {
+    setStatus("No board"); menuErr("Connection failed: " + (e.message || e) + ". Check the board is on (LED blinks blue) and try again.");
+  }
+  cal = loadCal();
+  updateMenu();
+}
+function onDisconnect() {
+  board.connected = false; board.rx = null; board.tilt = null;
+  setStatus("Disconnected");
+  if (game.useBoard && (game.mode === "play" || game.mode === "countdown" || game.mode === "calib")) toMenu("Board disconnected – connect again.");
+  updateMenu();
+}
+function onMessage(msg) {
+  msg = msg.trim();
+  if (msg.startsWith("A:")) {               // A:pitch,roll[,turn]
+    const v = msg.slice(2).split(",").map(Number);
+    if (v.length >= 2 && v.slice(0, 3).every(Number.isFinite)) {
+      const first = !board.tilt;
+      board.tilt = [v[0], v[1]];
+      board.yaw = v.length > 2 ? v[2] : null;
+      if (first) updateMenu();
+    }
+  } else if (msg.startsWith("T:")) {        // T:n = sector n touched the floor
+    const n = parseInt(msg.slice(2), 10);
+    if (n >= 1 && n <= 8 && game.useBoard) onRim(n);
+  }
+}
+
+// ---------- calibration ----------
+// 1. Board empty and still -> zero.
+// 2. Player tips the board until the rim touches the floor in at least 4 places all around.
+//    The board says which sector touched (T:n) and we know the tilt at that moment, so this
+//    works out which tilt direction is which sector (any way the sensor is mounted) and how
+//    many degrees of tilt reach the rim.
+const DEFAULT_CAL = { zero: [0, 0], dir: 1, off: 0, rim: 25 };
+let cal = null;   // {v:1, zero:[p,r], dir:+1/-1, off: degrees, rim: degrees}
+function calKey() { return "tasksCal:" + ((board.device && board.device.name) || "board"); }
+function loadCal() { try { const c = JSON.parse(load(calKey())); if (c && c.v === 1) return c; } catch (e) {} return null; }
+const calib = { step: 0, samples: [], hold: 0, touches: {}, onDone: null, msg: "" };
+function startCalib(onDone) {
+  if (!board.connected) return;
+  Object.assign(calib, { step: 0, samples: [], hold: 0, touches: {}, onDone, msg: "" });
+  game.mode = "calib"; game.useBoard = true; game.task = null;
+  $("menu").hidden = true; $("results").hidden = true;
+  $("count").textContent = "Calibration"; $("total").textContent = "";
+  showCal();
+}
+function showCal() {
+  const n = Object.keys(calib.touches).length;
+  if (calib.step === 0) {
+    setPanel("Step off the board", "Leave it empty and level, and keep it still…");
+  } else {
+    setPanel("Touch the rim all around",
+      (calib.msg ? calib.msg + " " : "") + "Step on and tip the board slowly until the rim touches the floor – in at least 4 places all around " +
+      "(front, right, back, left). " + n + " of 4 done.");
+  }
+}
+function calibTick(dt) {
+  const t = board.tilt;
+  if (calib.step === 0) {
+    if (!t) return;
+    // Still for 1.5 s -> the board zeroes itself (Z, saved on the board), so from now on level = 0,0.
+    // (Before that, a board that was never zeroed sends roll near +-180 when the dome is down.)
+    calib.samples.push(t.slice()); if (calib.samples.length > 40) calib.samples.shift();
+    calib.hold = calib.samples.every(s => Math.hypot(wrap180(s[0] - t[0]), wrap180(s[1] - t[1])) < 1.5) ? calib.hold + dt : 0;
+    setBar(calib.hold / 1.5);
+    if (calib.hold >= 1.5) { writeBoard("Z"); calib.zero = [0, 0]; calib.step = 1; sfx.done(); showCal(); }
+  } else {
+    setBar(Math.min(1, Object.keys(calib.touches).length / 4));
+  }
+}
+function calibTouch(n) {
+  if (calib.step !== 1) return;
+  setTimeout(() => {   // take the tilt a moment later, so the newest tilt reading has arrived
+    if (game.mode !== "calib" || !board.tilt) return;
+    const d = [wrap180(board.tilt[0] - calib.zero[0]), wrap180(board.tilt[1] - calib.zero[1])];
+    if (Math.hypot(d[0], d[1]) < 5) return;   // a knock, not a real tip
+    const isNew = !calib.touches[n];
+    calib.touches[n] = d;
+    if (isNew) sfx.click();
+    calib.msg = ""; calibCheck(); showCal();
+  }, 80);
+}
+function calibCheck() {
+  const ns = Object.keys(calib.touches).map(Number).sort((a, b) => a - b);
+  if (ns.length < 4) return;
+  // all around: no gap bigger than 3 sectors (135 degrees) between touched sectors
+  let gap = 0;
+  for (let i = 0; i < ns.length; i++) gap = Math.max(gap, ((ns[(i + 1) % ns.length] - ns[i]) + 8) % 8 || 8);
+  if (gap > 3) { calib.msg = "Now touch on the other side too."; return; }
+  const list = ns.map(n => ({ n, d: calib.touches[n] }));
+  const fit = fitCal(list);
+  if (fit.err > 30) {
+    calib.touches = {}; calib.msg = "That didn't line up – let's do it again, slowly.";
+    sfx.miss(); return;
+  }
+  const mags = list.map(x => Math.hypot(x.d[0], x.d[1])).sort((a, b) => a - b);
+  const rim = mags[Math.floor(mags.length / 2)];
+  cal = { v: 1, zero: calib.zero, dir: fit.dir, off: +fit.off.toFixed(1), rim: +rim.toFixed(1) };
+  store(calKey(), JSON.stringify(cal));
+  sfx.done();
+  const done = calib.onDone;
+  game.mode = "menu";
+  if (done) done(); else toMenu("");
+}
+// Sector angle (0 = S1, 45 = S2, ... clockwise on screen) = dir * tilt angle + off.
+function fitCal(list) {
+  let best = null;
+  for (const dir of [1, -1]) {
+    let sx = 0, sy = 0;
+    const th = list.map(x => Math.atan2(x.d[1], x.d[0]) / RAD);
+    list.forEach((x, i) => { const o = ((x.n - 1) * 45 - dir * th[i]) * RAD; sx += Math.cos(o); sy += Math.sin(o); });
+    const off = Math.atan2(sy, sx) / RAD;
+    let err = 0;
+    list.forEach((x, i) => { err = Math.max(err, Math.abs(wrap180((x.n - 1) * 45 - dir * th[i] - off))); });
+    if (!best || err < best.err) best = { dir, off, err };
+  }
+  return best;
+}
+function calSummary() {
+  if (!board.connected) return "Connect a board, or play with the keyboard.";
+  if (!board.tilt) return "Connected – waiting for tilt (old firmware or no tilt sensor?).";
+  if (!cal) return "Not calibrated yet – it runs when you press Start (about 30 s).";
+  return "Calibrated: the rim touches at about " + Math.round(cal.rim) + "° of tilt.";
+}
+
+// ---------- helpers ----------
+function wrap180(a) { return ((a % 360) + 540) % 360 - 180; }
+function mod360(a) { return ((a % 360) + 360) % 360; }
+function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+function fmt(s) { return s.toFixed(1) + " s"; }
+// seeded random (so two boards could later get the same task list)
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+
+// ---------- keyboard board (for testing without a board) ----------
+const keys = {};
+addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true; keys.shift = e.shiftKey;
+  if (e.key === "Escape" && game.mode !== "menu") toMenu("");
+  if (e.key.startsWith("Arrow") && game.mode !== "menu") e.preventDefault();
+});
+addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; keys.shift = e.shiftKey; });
+const KB_CAL = { zero: [0, 0], dir: 1, off: 0, rim: 20 };
+const kb = { p: 0, r: 0, yaw: 0, rimDown: false, w: 0 };
+function keyboardTick(dt) {
+  let tp = (keys.arrowup ? 1 : 0) - (keys.arrowdown ? 1 : 0), tr = (keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0);
+  const n = Math.hypot(tp, tr) || 1, reach = (keys.shift ? 1.15 : 0.62) * KB_CAL.rim;
+  kb.w += dt;
+  tp = tp / n * reach + Math.sin(kb.w * 1.7) * 0.5; tr = tr / n * reach + Math.cos(kb.w * 1.3) * 0.5;   // a little wobble
+  const k = Math.min(1, dt * 4);
+  kb.p += (tp - kb.p) * k; kb.r += (tr - kb.r) * k;
+  if (keys.q) kb.yaw += 110 * dt;   // + = counter-clockwise seen from above = turning left
+  if (keys.e) kb.yaw -= 110 * dt;
+  const mag = Math.hypot(kb.p, kb.r);
+  if (mag >= KB_CAL.rim && !kb.rimDown) { kb.rimDown = true; onRim(1 + Math.round(poseFrom([kb.p, kb.r], KB_CAL, 0).ang / 45) % 8); }
+  if (mag < KB_CAL.rim * 0.9) kb.rimDown = false;
+}
+
+// ---------- pose: where the dot is ----------
+function poseFrom(d, c, yaw) {
+  const mag = Math.hypot(d[0], d[1]);
+  return { ang: mod360(c.dir * Math.atan2(d[1], d[0]) / RAD + c.off), frac: mag / c.rim, mag, yaw };
+}
+function readPose(dt) {
+  if (!game.useBoard) { keyboardTick(dt); return poseFrom([kb.p, kb.r], KB_CAL, kb.yaw); }
+  if (!board.tilt) return null;
+  const c = game.mode === "calib" && calib.step === 1 ? Object.assign({}, DEFAULT_CAL, { zero: calib.zero }) : (cal || DEFAULT_CAL);
+  return poseFrom([wrap180(board.tilt[0] - c.zero[0]), wrap180(board.tilt[1] - c.zero[1])], c, board.yaw);
+}
+
+// ---------- game ----------
+const game = { mode: "menu", modeKey: load("tasksMode") === "normal" ? "normal" : "starter", useBoard: false,
+               dq: load("tasksDQ") === "1",   // option: a rim touch disqualifies (any mode)
+               tasks: [], idx: -1, task: null, results: [], total: 0, between: 0, cd: 0, rimFlash: 0, rimSector: 0, pose: null };
+function makeTasks(n, hasYaw, rnd) {
+  const list = [{ type: "center" }];
+  let prevSector = 0, turnSum = 0;
+  while (list.length < n) {
+    const prev = list[list.length - 1], r = rnd();
+    if (hasYaw && prev.type !== "turn" && r < 0.28) {
+      let dir = rnd() < 0.5 ? 1 : -1;               // +1 = left (counter-clockwise from above)
+      if (turnSum >= 180) dir = -1; else if (turnSum <= -180) dir = 1;   // don't wind up the cable
+      turnSum += dir * 90;
+      list.push({ type: "turn", dir });
+    } else if (prev.type !== "center" && r < 0.45) {
+      list.push({ type: "center" });
+    } else {
+      let s; do s = 1 + Math.floor(rnd() * 8); while (s === prevSector);
+      prevSector = s;
+      list.push({ type: "sector", sector: s });
+    }
+  }
+  return list;
+}
+function taskText(t) {
+  const M = MODES[game.modeKey];
+  if (t.type === "center") return ["Stand still", "Keep the dot inside the middle circle for " + M.hold.center + " s."];
+  if (t.type === "sector") return ["Lean to S" + t.sector, "Hold the dot inside the yellow slice" + (M.rim || game.dq ? " – don't touch the rim." : ".")];
+  return ["Turn " + (t.dir > 0 ? "left" : "right") + " 90°", "Twist the board a quarter turn to your " + (t.dir > 0 ? "left" : "right") + "."];
+}
+function holdFor(t) { return MODES[game.modeKey].hold[t.type]; }
+function inTarget(t, p) {
+  if (!p) return false;
+  if (t.type === "center") return p.frac <= HUB_FRAC;
+  if (t.type === "sector") return p.frac > HUB_FRAC && Math.abs(wrap180(p.ang - (t.sector - 1) * 45)) <= 22.5;
+  if (t.yaw0 == null || p.yaw == null) return false;
+  return Math.abs(p.yaw - t.yaw0 - 90 * t.dir) <= MODES[game.modeKey].turnTol;
+}
+function startGame(useBoard) {
+  menuErr("");
+  if (useBoard) {
+    if (!board.connected) { menuErr("Connect a board first (or play with the keyboard)."); return; }
+    if (!board.tilt) { menuErr("No tilt from the board yet – wait a few seconds."); return; }
+    if (!cal) { startCalib(() => startGame(true)); return; }
+  }
+  sfx.click();
+  game.useBoard = useBoard;
+  const hasYaw = useBoard ? board.yaw != null : true;
+  game.tasks = makeTasks(TASKS_PER_GAME, hasYaw, rng(Date.now()));
+  Object.assign(game, { idx: -1, task: null, results: [], total: 0, between: 0, mode: "countdown", cd: 3 });
+  if (!useBoard) Object.assign(kb, { p: 0, r: 0, yaw: 0 });
+  $("menu").hidden = true; $("results").hidden = true;
+  $("note").textContent = "";
+  setPanel("3", useBoard ? "Step on the board and get balanced…" : "Keyboard: arrows lean, Q / E turn.");
+  $("count").textContent = "Task 0/" + TASKS_PER_GAME; $("total").textContent = fmt(0);
+  sfx.tick();
+}
+function countdownTick(dt) {
+  const before = Math.ceil(game.cd);
+  game.cd -= dt;
+  const now = Math.ceil(game.cd);
+  if (game.cd <= 0) { game.mode = "play"; sfx.go(); nextTask(); return; }
+  if (now !== before) { sfx.tick(); }
+  $("title").textContent = now;
+  setBar(0);
+}
+function nextTask() {
+  game.idx++;
+  if (game.idx >= game.tasks.length) return finish();
+  const p = game.pose;
+  game.task = Object.assign({}, game.tasks[game.idx], { t: 0, hold: 0, fines: 0, rims: 0, lastRim: -9, inside: false,
+                                                       yaw0: p && p.yaw != null ? p.yaw : null });
+  const [title, sub] = taskText(game.task);
+  setPanel(title, sub);
+  $("title").className = "title";
+  $("count").textContent = "Task " + (game.idx + 1) + "/" + game.tasks.length;
+  $("note").textContent = "";
+}
+function playTick(dt, p) {
+  if (game.between > 0) { game.between -= dt; if (game.between <= 0) nextTask(); return; }
+  const T = game.task, M = MODES[game.modeKey];
+  if (T.yaw0 == null && p && p.yaw != null) T.yaw0 = p.yaw;
+  T.t += dt;
+  T.inside = inTarget(T, p);
+  T.hold = T.inside ? T.hold + dt : Math.max(0, T.hold - 2 * dt);
+  setBar(1 - T.t / M.limit, T.t / M.limit > 0.7);
+  $("total").textContent = fmt(game.total + T.t + T.fines);
+  if (T.hold >= holdFor(T)) endTask(true);
+  else if (T.t >= M.limit) endTask(false);
+}
+function endTask(done) {
+  const T = game.task, M = MODES[game.modeKey];
+  const time = (done ? T.t : M.limit + MISS_FINE) + T.fines;
+  game.results.push({ task: T, done, time, fines: T.fines });
+  game.total += time;
+  T.inside = false;
+  setBar(0);
+  $("total").textContent = fmt(game.total);
+  if (done) { sfx.done(); setPanel("✓ " + fmt(T.t), T.fines ? "+" + T.fines + " s for the rim" : "Nice!"); $("title").className = "title good"; }
+  else { sfx.miss(); setPanel("✗ Missed", "+" + MISS_FINE + " s"); $("title").className = "title bad"; }
+  game.between = BETWEEN;
+}
+function onRim(n) {
+  if (game.mode === "calib") return calibTouch(n);
+  if (game.mode === "play" && game.dq) return disqualify(n);   // option: any rim touch ends the game
+  if (game.mode !== "play" || !game.task || game.between > 0 || !MODES[game.modeKey].rim) return;
+  const T = game.task;
+  if (T.t - T.lastRim < 0.8) return;   // one touch, not every bounce
+  T.lastRim = T.t; T.fines += RIM_FINE; T.rims++; T.hold = 0;
+  game.rimFlash = 0.5; game.rimSector = n;
+  $("note").textContent = "Rim touched (S" + n + ") +" + RIM_FINE + " s";
+  sfx.rim();
+}
+function bestKey(modeKey, dq, useBoard) { return "tasksBest:" + modeKey + (dq ? ":dq" : "") + (useBoard ? "" : ":keys"); }
+function disqualify(n) {
+  const T = game.task, idx = game.idx;
+  game.mode = "done"; game.task = null; game.between = 0;
+  game.rimFlash = 1.5; game.rimSector = n;
+  tone(160, 0.6, 0.3); buzz([300, 80, 300]);
+  setPanel("Disqualified", "Rim touched at S" + n); $("title").className = "title bad"; setBar(0);
+  $("rTitle").textContent = "Disqualified";
+  $("rScore").textContent = "DNF"; $("rScore").classList.add("dq");
+  $("rBest").textContent = "The rim touched the floor at S" + n + " during task " + (idx + 1) + "/" + game.tasks.length +
+    (T ? " (" + taskText(T)[0] + ")" : "") + ". No record.";
+  listResults(T ? { task: T, dq: true } : null);
+  setTimeout(() => { if (game.mode === "done") $("results").hidden = false; }, 1200);   // let the red flash show first
+}
+function listResults(extra) {
+  const ol = $("rList"); ol.innerHTML = "";
+  game.results.concat(extra ? [extra] : []).forEach((r, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="n"></span><span></span><span class="t"></span>';
+    li.children[0].textContent = i + 1;
+    li.children[1].textContent = taskText(r.task)[0] + (r.fines ? " · rim ×" + r.task.rims : "");
+    li.children[2].textContent = r.dq ? "rim – out" : r.done ? fmt(r.time) : "missed";
+    if (!r.done) li.children[2].classList.add("miss");
+    ol.appendChild(li);
+  });
+}
+function finish() {
+  game.mode = "done"; game.task = null;
+  $("rScore").classList.remove("dq");
+  const key = bestKey(game.modeKey, game.dq, game.useBoard);
+  const best = parseFloat(load(key));
+  const isBest = !(best <= game.total);
+  if (isBest) store(key, game.total.toFixed(1));
+  const misses = game.results.filter(r => !r.done).length;
+  $("rTitle").textContent = isBest ? "New best!" : "Finished";
+  $("rScore").textContent = fmt(game.total);
+  $("rBest").textContent = MODES[game.modeKey].name + (game.dq ? " + rim disqualifies" : "") + (game.useBoard ? "" : " (keyboard)") + " · " +
+    (isBest ? (best ? "old best " + fmt(best) : "first game with these rules") : "best " + fmt(best)) +
+    (misses ? " · " + misses + " missed" : " · nothing missed");
+  listResults(null);
+  $("results").hidden = false;
+  setPanel("Done", ""); setBar(0);
+  if (isBest) { sfx.done(); setTimeout(sfx.done, 250); }
+}
+function toMenu(msg) {
+  game.mode = "menu"; game.task = null;
+  $("results").hidden = true; $("menu").hidden = false;
+  setPanel("Ready?", ""); setBar(0); $("count").textContent = "Task –"; $("total").textContent = fmt(0);
+  menuErr(msg);
+  updateMenu();
+}
+
+// ---------- panel ----------
+function setPanel(title, sub) { $("title").textContent = title; $("sub").textContent = sub; }
+function setBar(f, low) { $("bar").style.width = clamp(f, 0, 1) * 100 + "%"; $("bar").classList.toggle("low", !!low); }
+function menuErr(m) { $("menuErr").textContent = m || ""; $("menuErr").hidden = !m; }
+function updateMenu() {
+  $("connect").textContent = board.connected ? "Connect another board" : "Connect board";
+  $("calibrate").hidden = !(board.connected && board.tilt);
+  $("calInfo").textContent = calSummary();
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", b.dataset.mode === game.modeKey);
+  $("dq").checked = game.dq;
+  $("modeInfo").textContent = game.dq ? MODES[game.modeKey].info.replace(/^Rim touch[^.]*\. /, "") : MODES[game.modeKey].info;
+  const parts = [];
+  for (const k in MODES) { const b = parseFloat(load(bestKey(k, game.dq, true))); if (b) parts.push(MODES[k].name + (game.dq ? " (rim out)" : "") + " best " + fmt(b)); }
+  $("bests").textContent = parts.join(" · ");
+  $("start").disabled = !board.connected;
+  $("start").textContent = board.connected ? "Start" : "Start (connect a board first)";
+}
+
+// ---------- drawing ----------
+function polar(r, deg) { const a = (deg - 90) * RAD; return [r * Math.cos(a), r * Math.sin(a)]; }
+function el(name, attrs, parent) { const e = document.createElementNS(svgNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; }
+function wedgePath(i) {
+  const c = i * 45, a0 = c - 22.5, a1 = c + 22.5;
+  const [x0, y0] = polar(R_OUT, a0), [x1, y1] = polar(R_OUT, a1), [x2, y2] = polar(R_IN, a1), [x3, y3] = polar(R_IN, a0);
+  return `M${x0},${y0} A${R_OUT},${R_OUT} 0 0 1 ${x1},${y1} L${x2},${y2} A${R_IN},${R_IN} 0 0 0 ${x3},${y3} Z`;
+}
+const ui = {};
+function drawDisc() {
+  const root = $("disc"); root.innerHTML = "";
+  ui.guide = el("g", {}, root);
+  ui.guidePath = el("path", { class: "guide" }, ui.guide);
+  ui.guideHead = el("path", { class: "guide-head" }, ui.guide);
+  const prR = R_OUT + 17;
+  ui.prog = el("circle", { cx: 0, cy: 0, r: prR, class: "prog", transform: "rotate(-90)" }, root);
+  ui.progLen = 2 * Math.PI * prR;
+  ui.prog.setAttribute("stroke-dasharray", ui.progLen);
+  ui.spin = el("g", {}, root);   // everything on the board; turns with the board during a turn task
+  el("text", { x: 0, y: -230, class: "front" }, ui.spin).textContent = "▲ FRONT";
+  ui.wedges = []; ui.labels = [];
+  for (let i = 0; i < 8; i++) {
+    ui.wedges[i] = el("path", { d: wedgePath(i), class: "wedge" }, ui.spin);
+    const [lx, ly] = polar(140, i * 45);
+    ui.labels[i] = el("text", { x: lx, y: ly, class: "label" }, ui.spin); ui.labels[i].textContent = "S" + (i + 1);
+  }
+  ui.rim = el("circle", { cx: 0, cy: 0, r: R_OUT + 6, class: "rim" }, ui.spin);
+  ui.hub = el("circle", { cx: 0, cy: 0, r: R_IN - 6, class: "hub" }, ui.spin);
+  ui.line = el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line" }, ui.spin);
+  ui.dot = el("circle", { cx: 0, cy: 0, r: 16, class: "tilt-dot" }, ui.spin);
+  ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
+}
+const view = { x: 0, y: 0, spin: 0 };
+function render(dt, p) {
+  const T = game.task, playing = game.mode === "play" && T && game.between <= 0;
+  const calibrating = game.mode === "calib";
+  // dot (smoothed: the board sends 25 tilts a second)
+  const showDot = p && !(calibrating && calib.step === 1);
+  if (showDot) {
+    const [x, y] = polar(Math.min(p.frac, 1.06) * R_OUT, p.ang);
+    const k = Math.min(1, dt * 18);
+    view.x += (x - view.x) * k; view.y += (y - view.y) * k;
+  }
+  ui.dot.style.display = ui.line.style.display = showDot ? "" : "none";
+  ui.dot.setAttribute("cx", view.x); ui.dot.setAttribute("cy", view.y);
+  ui.line.setAttribute("x2", view.x); ui.line.setAttribute("y2", view.y);
+  // sectors / hub
+  for (let i = 0; i < 8; i++) {
+    const target = playing && T.type === "sector" && T.sector === i + 1;
+    const done = calibrating && calib.step === 1 && !!calib.touches[i + 1];
+    const hit = game.rimFlash > 0 && game.rimSector === i + 1;
+    ui.wedges[i].classList.toggle("target", target && !T.inside);
+    ui.wedges[i].classList.toggle("inside", target && T.inside);
+    ui.wedges[i].classList.toggle("done", done);
+    ui.wedges[i].classList.toggle("rimhit", hit);
+    ui.labels[i].classList.toggle("lit", target && !T.inside);
+    ui.labels[i].classList.toggle("on", (target && T.inside) || done || hit);
+  }
+  const hubT = playing && T.type === "center";
+  ui.hub.classList.toggle("target", hubT && !T.inside);
+  ui.hub.classList.toggle("inside", hubT && T.inside);
+  if (game.rimFlash > 0) game.rimFlash -= dt;
+  ui.rim.classList.toggle("hit", game.rimFlash > 0);
+  // hold progress ring
+  let prog = 0;
+  if (playing) prog = T.hold / holdFor(T);
+  else if (game.between > 0 && game.results.length && game.results[game.results.length - 1].done) prog = 1;
+  ui.prog.setAttribute("stroke-dashoffset", ui.progLen * (1 - clamp(prog, 0, 1)));
+  ui.prog.style.display = prog > 0 ? "" : "none";
+  // turn task: the board picture turns with the board; a yellow arrow shows where FRONT has to go
+  const turning = playing && T.type === "turn";
+  let spinTarget = 0;
+  if (turning && T.yaw0 != null && p && p.yaw != null) spinTarget = -clamp(p.yaw - T.yaw0, -200, 200);
+  view.spin += (spinTarget - view.spin) * Math.min(1, dt * (turning ? 20 : 6));
+  ui.spin.setAttribute("transform", "rotate(" + view.spin.toFixed(1) + ")");
+  ui.guide.style.display = turning ? "" : "none";
+  if (turning) {
+    const RG = R_OUT + 52, end = -90 * T.dir;
+    const [x0, y0] = polar(RG, 0), [x1, y1] = polar(RG, end - 6 * Math.sign(end));
+    ui.guidePath.setAttribute("d", `M${x0},${y0} A${RG},${RG} 0 0 ${T.dir > 0 ? 0 : 1} ${x1},${y1}`);
+    const [hx, hy] = polar(RG, end), [ax, ay] = polar(RG - 16, end - 10 * Math.sign(end)), [bx, by] = polar(RG + 16, end - 10 * Math.sign(end));
+    ui.guideHead.setAttribute("d", `M${hx},${hy} L${ax},${ay} L${bx},${by} Z`);
+  }
+  // middle text: degrees turned during a turn task, the tilt while calibrating (the dot is hidden then);
+  // otherwise nothing, so the middle circle stays clear for the dot
+  if (turning && T.yaw0 != null && p && p.yaw != null) ui.deg.textContent = Math.abs(Math.round(p.yaw - T.yaw0)) + "°";
+  else ui.deg.textContent = calibrating && p ? Math.round(p.mag) + "°" : "";
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const p = (game.mode === "menu" && !game.useBoard && !board.tilt) ? null : readPose(dt);
+  game.pose = p;
+  if (game.mode === "calib") calibTick(dt);
+  else if (game.mode === "countdown") countdownTick(dt);
+  else if (game.mode === "play") playTick(dt, p);
+  render(dt, p);
+  requestAnimationFrame(frame);
+}
+
+// ---------- buttons ----------
+$("connect").addEventListener("click", connect);
+$("calibrate").addEventListener("click", () => startCalib(null));
+$("start").addEventListener("click", () => startGame(true));
+$("keys").addEventListener("click", () => startGame(false));
+$("again").addEventListener("click", () => startGame(game.useBoard));
+$("toMenu").addEventListener("click", () => toMenu(""));
+$("menuBtn").addEventListener("click", () => toMenu(""));
+$("dq").addEventListener("change", () => { game.dq = $("dq").checked; store("tasksDQ", game.dq ? "1" : "0"); sfx.click(); updateMenu(); });
+for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => {
+  game.modeKey = b.dataset.mode; store("tasksMode", game.modeKey); sfx.click(); updateMenu();
+});
+const docEl = document.documentElement;
+if (docEl.requestFullscreen) {
+  $("full").hidden = false;
+  $("full").addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+      await docEl.requestFullscreen({ navigationUI: "hide" });
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape").catch(() => {});
+    } catch (e) {}
+  });
+  document.addEventListener("fullscreenchange", () => { $("full").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
+}
+// test hook: feed board messages without Bluetooth (simulated board)
+window.__sim = {
+  connect(name) { board.device = { name: name || "BalanceBoard-SIM", gatt: { connected: true, disconnect() {} } }; board.connected = true; setStatus(board.device.name, true); cal = loadCal(); updateMenu(); },
+  msg: onMessage, game, board, get cal() { return cal; }
+};
+drawDisc();
+updateMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
