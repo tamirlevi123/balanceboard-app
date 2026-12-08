@@ -858,25 +858,20 @@ function inPolygon([x, y], pts) {
   }
   return inside;
 }
-function makeShape(rnd, prevShape) {
-  let shape; do shape = SHAPE_KEYS[Math.floor(rnd() * SHAPE_KEYS.length)]; while (shape === prevShape);
+function makeShape(rnd, prevShape, only) {   // only = this shape (placed at random), else any shape but the previous one
+  let shape = only; if (!shape) do shape = SHAPE_KEYS[Math.floor(rnd() * SHAPE_KEYS.length)]; while (shape === prevShape);
   const rot = shape === "cat" ? (rnd() - 0.5) * 40 : rnd() * 360;   // the cat stays (nearly) upright
   // out towards the rim: its farthest point 86-92% of the way to the rim (both sizes)
   return { type: "shape", shape, rot, a: rnd() * 360, edge: 0.86 + rnd() * 0.06 };
 }
 function makeTasks(n, hasYaw, rnd) {
-  const list = [{ type: "center" }];
-  let prevSector = 0, prevShape = "";
-  // exactly one turn pair per game, starting at task 5 or later (task 5..9, so its way back fits in task 10 at the latest)
-  const turnAt = hasYaw && n >= 6 ? 4 + Math.floor(rnd() * (n - 5)) : -1;
+  // the game always opens the same way: stand still, lean to S8, into a triangle, into the cat (shapes placed at random),
+  // turn left 90 and back right (the game's only turns, so the player faces the screen again); then random tasks
+  const list = [{ type: "center" }, { type: "sector", sector: 8 }, makeShape(rnd, "", "triangle"), makeShape(rnd, "", "cat")];
+  if (hasYaw) list.push({ type: "turn", dir: 1 }, { type: "turn", dir: -1, back: true });   // +1 = left (counter-clockwise from above)
+  let prevSector = 8, prevShape = "cat";
   while (list.length < n) {
     const prev = list[list.length - 1];
-    if (list.length === turnAt) {
-      // turns come in pairs: a quarter turn one way, then back the other way, so the player faces the screen again
-      const dir = rnd() < 0.5 ? 1 : -1;               // +1 = left (counter-clockwise from above)
-      list.push({ type: "turn", dir }, { type: "turn", dir: -dir, back: true });
-      continue;
-    }
     const r = 0.13 + rnd() * 0.87;   // (0..0.13 used to be a turn; the other tasks keep their old shares)
     if (prev.type !== "center" && r < 0.33) {
       list.push({ type: "center" });
