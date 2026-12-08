@@ -135,6 +135,22 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .duo .score { font-size: 2.8rem; }
 .list li.two { grid-template-columns: 1.8em 1fr 5.2em 5.2em; }
 .list li.head .chip { font-size: .8rem; }
+/* scores: misses first (big), the time under it */
+.score .ms { font-size: clamp(2.2rem, 9vw, 3.4rem); }
+.score .tm { font: 400 1.4rem var(--font-mono); color: var(--muted); margin-top: 4px; }
+.duo .score .ms { font-size: 2.2rem; }
+/* selfie */
+.cam { position: relative; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
+.cam video, .cam canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cam video { transform: scaleX(-1); }   /* like a mirror; the photo is taken mirrored too */
+.camcount { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font: 700 7rem/1 var(--font-display);
+  text-shadow: 0 2px 12px #000a; pointer-events: none; }
+.faces { display: flex; gap: 18px; justify-content: center; }
+.face { display: grid; justify-items: center; gap: 6px; }
+.face img, .rface { width: min(150px, 36vw); height: min(150px, 36vw); border-radius: 50%; object-fit: cover; border: 5px solid var(--who, var(--pc)); background: var(--sector); }
+.rface { width: 84px; height: 84px; }
+.pface { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid var(--who); }
+.face-ring { fill: none; stroke: var(--who); stroke-width: 5; }
 
 @media (orientation: landscape) and (min-width: 640px) {
   .stage { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(260px, .8fr) minmax(0, 1.2fr); }
@@ -202,6 +218,7 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
     <label class="check"><input type="checkbox" id="dq"> <span data-i18n="dqLabel">Rim touch = disqualified</span> <span class="muted" data-i18n="dqNote">(game over, no record)</span></label>
     <label class="check"><input type="checkbox" id="voice"> <span data-i18n="voiceLabel">Voice countdown</span> <span class="muted" data-i18n="voiceNote">(says 9 … 1 before a task is missed)</span></label>
     <p id="voiceInfo" class="muted" hidden></p>
+    <label class="check"><input type="checkbox" id="selfieOpt"> <span data-i18n="selfieLabel">Selfie before the game</span> <span class="muted" data-i18n="selfieNote">(your faces go on the dots)</span></label>
     <p id="bests" class="muted"></p>
     <p id="menuErr" class="err" hidden></p>
     <button id="start" class="big" type="button">Start</button>
@@ -210,10 +227,27 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
   </div>
 </div>
 
+<div id="selfie" class="overlay" hidden>
+  <div class="sheet">
+    <h2 data-i18n="selfie.title">Selfie!</h2>
+    <p id="selfieMsg"></p>
+    <div id="cam" class="cam"><video id="camVideo" playsinline muted></video><canvas id="camShot" hidden></canvas><div id="camCount" class="camcount"></div></div>
+    <div id="faces" class="faces" hidden></div>
+    <div class="row">
+      <button id="snap" class="big" type="button" style="flex:1" data-i18n="selfie.snap">Take photo</button>
+      <button id="useFaces" class="big" type="button" style="flex:1" hidden data-i18n="selfie.use">Let's play</button>
+      <button id="retake" class="secondary" type="button" hidden data-i18n="selfie.retake">Retake</button>
+      <button id="swapFaces" class="secondary" type="button" hidden data-i18n="selfie.swap">Swap P1 / P2</button>
+      <button id="skipSelfie" class="secondary" type="button" data-i18n="selfie.skip">Skip</button>
+    </div>
+    <p class="muted" data-i18n="selfie.note">The photo stays on this device and is gone when the page is closed.</p>
+  </div>
+</div>
+
 <div id="results" class="overlay" hidden>
   <div class="sheet">
     <h2 id="rTitle">Finished</h2>
-    <div id="rScore" class="score">0.0 s</div>
+    <div class="row"><div id="rFace" hidden></div><div id="rScore" class="score">0.0 s</div></div>
     <div id="rDuo" class="duo" hidden></div>
     <p id="rBest" class="muted"></p>
     <ol id="rList" class="list"></ol>
@@ -240,7 +274,7 @@ const STR = {
     full: "Full screen", exitFull: "Exit full screen", menu: "Menu", taskDash: "Task –", taskN: "Task {i}/{n}",
     calibration: "Calibration", ready: "Ready?", secsLeft: "Seconds left", done: "Done", sec: " s", front: "▲ FRONT",
     discAria: "Board seen from above, 8 slices, S1 at the front", language: "Language",
-    intro: "Do what the screen says: <b>stand still</b> (dot in the middle), <b>lean into a slice</b> or <b>a shape</b>, or <b>turn the board</b> a quarter left or right and back. 10 tasks, fastest total time wins.",
+    intro: "Do what the screen says: <b>stand still</b> (dot in the middle), <b>lean into a slice</b> or <b>a shape</b>, or <b>turn the board</b> a quarter left or right and back. 10 tasks: <b>fewest misses wins</b>, the time decides a tie.",
     connect: "Connect board", connectOther: "Connect another board", calibrate: "Calibrate", modeAria: "Mode",
     "mode.starter": "Starter", "mode.normal": "Normal",
     "info.starter": "Rim touches don't count. 15 s per task.", "info.normal": "Rim touch = +3 s. 12 s per task.", "info.dq": "{s} s per task.",
@@ -289,14 +323,23 @@ const STR = {
     "cd.keys2": "Keyboard: P1 arrows + Q / E, P2 W A S D + Z / X.",
     calFor: "Calibration · {p}", first: "{p} first!", "res.wins": "{p} wins!", draw: "Draw!",
     "pl.out": "out", "pl.missed": "missed", "note.out": "{p} is out – the rim touched at S{n}",
-    "res.outAt": "out at task {i} (rim at S{n})"
+    "res.outAt": "out at task {i} (rim at S{n})",
+    miss0: "no misses", miss1: "1 miss", missN: "{k} misses",
+    selfieLabel: "Selfie before the game", selfieNote: "(your faces go on the dots)",
+    "selfie.title": "Selfie!", "selfie.msg1": "Come close to the camera and look into it.",
+    "selfie.msg2": "Both players: come close to the camera, side by side.",
+    "selfie.snap": "Take photo", "selfie.use": "Let's play", "selfie.retake": "Retake", "selfie.swap": "Swap P1 / P2", "selfie.skip": "Skip",
+    "selfie.finding": "Looking for faces…", "selfie.found": "Got you!", "selfie.found2": "Got you both! P1 is on the left – swap if that's wrong.",
+    "selfie.partial": "Couldn't find every face – check the pictures, retake or swap.",
+    "selfie.noCam": "No camera (or no permission) – you can skip.",
+    "selfie.note": "The photo stays on this device and is gone when the page is closed."
   },
   he: {
     title: "משימות איזון", noBoard: "אין לוח", connecting: "מתחבר…", board: "לוח", disconnected: "מנותק",
     full: "מסך מלא", exitFull: "יציאה ממסך מלא", menu: "תפריט", taskDash: "משימה –", taskN: "משימה {i}/{n}",
     calibration: "כיול", ready: "מוכנים?", secsLeft: "שניות שנותרו", done: "סיום", sec: " שנ׳", front: "▲ קדימה",
     discAria: "הלוח במבט מלמעלה: 8 פלחים, S1 מקדימה", language: "שפה",
-    intro: "עשו מה שכתוב על המסך: <b>לעמוד יציב</b> (הנקודה באמצע), <b>להטות לפלח</b> או <b>לצורה</b>, או <b>לסובב את הלוח</b> רבע סיבוב שמאלה או ימינה ובחזרה. 10 משימות – הזמן הכולל הקצר ביותר מנצח.",
+    intro: "עשו מה שכתוב על המסך: <b>לעמוד יציב</b> (הנקודה באמצע), <b>להטות לפלח</b> או <b>לצורה</b>, או <b>לסובב את הלוח</b> רבע סיבוב שמאלה או ימינה ובחזרה. 10 משימות: <b>הכי מעט פספוסים מנצח</b>, ובשוויון – הזמן.",
     connect: "חיבור לוח", connectOther: "חיבור לוח אחר", calibrate: "כיול", modeAria: "רמה",
     "mode.starter": "מתחילים", "mode.normal": "רגיל",
     "info.starter": "נגיעות של הקצה ברצפה לא נספרות. 15 שניות למשימה.", "info.normal": "נגיעה של הקצה = קנס 3 שניות. 12 שניות למשימה.",
@@ -346,7 +389,16 @@ const STR = {
     "cd.keys2": "מקלדת: P1 חיצים + Q / E, P2 W A S D + Z / X.",
     calFor: "כיול · {p}", first: "{p} ראשון!", "res.wins": "{p} מנצח!", draw: "תיקו!",
     "pl.out": "בחוץ", "pl.missed": "פספוס", "note.out": "{p} בחוץ – הקצה נגע ב-S{n}",
-    "res.outAt": "נפסל במשימה {i} (הקצה ב-S{n})"
+    "res.outAt": "נפסל במשימה {i} (הקצה ב-S{n})",
+    miss0: "בלי פספוסים", miss1: "פספוס אחד", missN: "{k} פספוסים",
+    selfieLabel: "סלפי לפני המשחק", selfieNote: "(הפנים שלכם על הנקודות)",
+    "selfie.title": "סלפי!", "selfie.msg1": "התקרבו למצלמה והסתכלו אליה.",
+    "selfie.msg2": "שני השחקנים: התקרבו למצלמה, אחד ליד השני.",
+    "selfie.snap": "צילום", "selfie.use": "יאללה, משחקים", "selfie.retake": "עוד פעם", "selfie.swap": "החלפה P1 / P2", "selfie.skip": "דילוג",
+    "selfie.finding": "מחפש פנים…", "selfie.found": "יש!", "selfie.found2": "יש את שניכם! P1 משמאל – אפשר להחליף.",
+    "selfie.partial": "לא נמצאו כל הפנים – בדקו את התמונות, צלמו שוב או החליפו.",
+    "selfie.noCam": "אין מצלמה (או שאין הרשאה) – אפשר לדלג.",
+    "selfie.note": "התמונה נשארת במכשיר הזה ונמחקת כשסוגרים את הדף."
   }
 };
 const SPEECH_LANG = { en: "en-US", he: "he-IL" };
@@ -580,7 +632,7 @@ const sfx = {
 function newBoard() { return { device: null, rx: null, connected: false, tilt: null, yaw: null }; }
 const players = [0, 1].map(i => ({ i, name: "P" + (i + 1), board: newBoard(), cal: null, pose: null,
   st: null,        // this task: {hold, fines, rims, lastRim, inside, done: null/true/false, time, yaw0, dq}
-  total: 0, out: false, outInfo: null, rimFlash: 0, rimSector: 0, plEl: null,
+  total: 0, misses: 0, out: false, outInfo: null, rimFlash: 0, rimSector: 0, plEl: null,
   kb: { p: 0, r: 0, bp: 0, br: 0, yaw: 0, rimDown: false, w: i * 2.1 } }));
 function act() { return players.slice(0, game.nPlayers); }   // the players of this game
 function setStatus(text, on) { $("status").textContent = text; $("status").classList.toggle("on", !!on); }
@@ -831,6 +883,8 @@ const game = { mode: "menu", modeKey: load("tasksMode") === "normal" ? "normal" 
                voice: load("tasksVoice") !== "0",   // option: spoken 9..0 countdown (on unless switched off)
                nPlayers: load("tasksPlayers") === "2" ? 2 : 1,
                shared: load("tasksShared") !== "0",   // 2 players: both dots on one board picture (else one picture each)
+               selfie: load("tasksSelfie") !== "0",   // option: a selfie when starting from the menu, faces on the dots
+               needSelfie: false,
                tasks: [], idx: -1, task: null, results: [], between: 0, cd: 0 };
 // Shapes for "keep the dot in the shape": outlines in units (-1..1, y down), scaled by SHAPE_SIZE.
 const SHAPES = {
@@ -845,6 +899,7 @@ const SHAPE_KEYS = Object.keys(SHAPES);
 const SHAPE_SIZE = { starter: 68, normal: 54 };   // board-picture units per shape unit (rim = 200)
 // where a shape task's outline is, in board-picture coordinates
 const DOT_R = 16;   // the player's dot (radius, board-picture units)
+const FACE_R = 30;  // a face from the selfie drawn as the dot (bigger, so it can be seen; the dot's centre still counts)
 // task 7: a ring (empty circle) around the middle, halfway between the middle circle and the rim;
 // its band is twice as wide as the dot (2 x its diameter), and the dot has to stay in the band, anywhere round
 const RING = { mid: (R_IN + R_OUT) / 2, half: 2 * DOT_R };
@@ -925,6 +980,10 @@ function startGame(useBoard) {
   if (useBoard) {
     if (!ps.every(pl => pl.board.connected)) { menuErr(tr(ps.length > 1 ? "err.needBoards" : "err.needBoard")); return; }
     if (!ps.every(pl => pl.board.tilt)) { menuErr(tr("err.noTilt")); return; }
+  }
+  // Start from the menu: the selfie first (faces for the dots), then calibration if needed, then the game
+  if (game.needSelfie) { openSelfie(() => { game.needSelfie = false; startGame(useBoard); }); return; }
+  if (useBoard) {
     const todo = ps.find(pl => !pl.cal);   // boards not calibrated yet: one after the other, then the game
     if (todo) { startCalib(todo, () => startGame(true)); return; }
   }
@@ -934,7 +993,7 @@ function startGame(useBoard) {
   game.tasks = makeTasks(TASKS_PER_GAME, hasYaw, rng(Date.now()));
   Object.assign(game, { idx: -1, task: null, results: [], between: 0, mode: "countdown", cd: 3 });
   for (const pl of ps) {
-    Object.assign(pl, { st: null, total: 0, out: false, outInfo: null, rimFlash: 0 });
+    Object.assign(pl, { st: null, total: 0, misses: 0, out: false, outInfo: null, rimFlash: 0 });
     if (!useBoard) Object.assign(pl.kb, { p: 0, r: 0, bp: 0, br: 0, yaw: 0, rimDown: false });
   }
   $("menu").hidden = true; $("results").hidden = true;
@@ -990,18 +1049,21 @@ function playTick(dt) {
     setSecs(left);
     if (left <= 9 && left > 0 && T.t > 0.05) say(String(left));
   }
-  if (ps.length === 1) { const S = ps[0].st; $("total").textContent = fmt(ps[0].total + (S && S.done == null ? T.t + S.fines : 0)); }
+  if (ps.length === 1) { const S = ps[0].st; $("total").textContent = totalText(ps[0], S && S.done == null ? T.t + S.fines : 0); }
   else updatePls();
   const open = ps.filter(pl => pl.st && pl.st.done == null);
   if (!open.length) endTask();
   else if (T.t >= M.limit) { open.forEach(pl => playerDone(pl, false)); endTask(); }
 }
+// running score for the panel: misses (when there are any) and the time so far
+function totalText(pl, running) { return (pl.misses ? "✗" + pl.misses + " · " : "") + fmt(pl.total + running); }
 // one player is through this task (done = made it, false = ran out of time)
 function playerDone(pl, done) {
   const T = game.task, S = pl.st;
   S.done = done; S.inside = false;
   S.time = (done ? T.t : MODES[game.modeKey].limit + MISS_FINE) + S.fines;
   pl.total += S.time;
+  if (!done) pl.misses++;   // the main score: fewer misses wins, time only breaks ties
   if (done && game.nPlayers > 1) { if (T.shape === "cat") sfx.meow(); else sfx.win(); }   // two players: each hears their own finish
 }
 function taskEntry(T) {
@@ -1016,7 +1078,7 @@ function endTask() {
   shush();
   if (ps.length === 1) {
     const S = ps[0].st;
-    $("total").textContent = fmt(ps[0].total);
+    $("total").textContent = totalText(ps[0], 0);
     if (S.done) { if (T.shape === "cat") sfx.meow(); else sfx.win(); setPanel("✓ " + fmt(S.time - S.fines), S.fines ? tr("rimFine", { s: S.fines }) : tr("nice")); $("title").className = "title good"; }
     else { sfx.lose(); setPanel(tr("missed"), tr("missFine", { s: MISS_FINE })); $("title").className = "title bad"; }
   } else {
@@ -1044,7 +1106,8 @@ function onRim(pl, n) {
   $("note").textContent = (game.nPlayers > 1 ? pl.name + ": " : "") + tr("note.rim", { n, s: RIM_FINE });
   sfx.rim();
 }
-function bestKey(modeKey, dq, useBoard) { return "tasksBest:" + modeKey + (dq ? ":dq" : "") + (useBoard ? "" : ":keys"); }
+// v2 = {m: misses, t: time} (fewest misses first); the old time-only records ("tasksBest:...") are left alone
+function bestKey(modeKey, dq, useBoard) { return "tasksBest2:" + modeKey + (dq ? ":dq" : "") + (useBoard ? "" : ":keys"); }
 // "rim = disqualified": this player is out; the game ends when nobody is left
 function disqualify(pl, n) {
   const T = game.task, running = T && game.between <= 0;
@@ -1073,40 +1136,57 @@ function finish() {
   $("results").hidden = false;
   if (isBest) sfx.record();
 }
-// the results sheet; true when this game set a new best time
+// Ranking: fewest missed tasks first; the total time only decides between equal misses.
+function better(a, b) { return a.m - b.m || a.t - b.t; }   // a, b = {m: misses, t: total seconds}; < 0 = a is better
+function rec(pl) { return { m: pl.misses, t: pl.total }; }
+function missLabel(k) { return k === 0 ? tr("miss0") : k === 1 ? tr("miss1") : tr("missN", { k }); }
+function fmtRec(r) { return missLabel(r.m) + " · " + fmt(r.t); }
+function loadBest(key) { try { const b = JSON.parse(load(key)); if (b && Number.isFinite(b.m) && Number.isFinite(b.t)) return b; } catch (e) {} return null; }
+// a score: misses big, time under it (or DNF)
+function scoreBox(e, pl) {
+  e.innerHTML = '<div class="ms"></div><div class="tm"></div>';
+  e.classList.toggle("dq", pl.out);
+  e.children[0].textContent = pl.out ? "DNF" : missLabel(pl.misses);
+  e.children[1].textContent = pl.out ? "" : fmt(pl.total);
+}
+// the player's face from the selfie (if there is one) next to their score
+function faceImg(pl) {
+  if (!faces[pl.i]) return null;
+  const img = document.createElement("img"); img.className = "rface"; img.src = faces[pl.i]; img.alt = pl.name; return img;
+}
+// the results sheet; true when this game set a new best
 function fillResults() {
-  const ps = act(), key = bestKey(game.modeKey, game.dq, game.useBoard), best = parseFloat(load(key));
-  const fin = ps.filter(pl => !pl.out).sort((a, b) => a.total - b.total), top = fin[0];
-  const isBest = !!top && !(best <= top.total);
-  if (isBest) store(key, top.total.toFixed(1));
+  const ps = act(), key = bestKey(game.modeKey, game.dq, game.useBoard), best = loadBest(key);
+  const fin = ps.filter(pl => !pl.out).sort((a, b) => better(rec(a), rec(b))), top = fin[0];
+  const isBest = !!top && (!best || better(rec(top), best) < 0);
+  if (isBest) store(key, JSON.stringify({ m: top.misses, t: +top.total.toFixed(1) }));
   const rules = tr("mode." + game.modeKey) + (game.dq ? tr("res.dq") : "") + (game.useBoard ? "" : tr("res.kb"));
-  const bestTxt = isBest ? (best ? tr("res.oldBest", { t: fmt(best) }) : tr("res.first")) : best ? tr("res.best", { t: fmt(best) }) : "";
-  const misses = k => game.results.filter(r => r.r[k] && !r.r[k].out && !r.r[k].dq && !r.r[k].done).length;
-  const missTxt = k => misses(k) ? tr("res.missed", { k: misses(k) }) : tr("res.none");
+  const bestTxt = isBest ? (best ? tr("res.oldBest", { t: fmtRec(best) }) : tr("res.first")) : best ? tr("res.best", { t: fmtRec(best) }) : "";
   $("rScore").hidden = ps.length > 1; $("rDuo").hidden = ps.length < 2;
+  const rf = $("rFace"); rf.innerHTML = ""; rf.hidden = true;
   if (ps.length === 1) {
-    const pl = ps[0];
+    const pl = ps[0], img = faceImg(pl);
+    if (img) { rf.appendChild(img); rf.hidden = false; }
+    scoreBox($("rScore"), pl);
     if (pl.out) {
       const o = pl.outInfo;
       $("rTitle").textContent = tr("disqualified");
-      $("rScore").textContent = "DNF"; $("rScore").classList.add("dq");
       $("rBest").textContent = tr("dq.detail", { n: o.n, i: o.idx + 1, total: game.tasks.length, task: o.task ? " (" + taskText(o.task)[0] + ")" : "" });
     } else {
       $("rTitle").textContent = tr(isBest ? "newBest" : "finished");
-      $("rScore").textContent = fmt(pl.total); $("rScore").classList.remove("dq");
-      $("rBest").textContent = rules + " · " + bestTxt + " · " + missTxt(0);
+      $("rBest").textContent = rules + " · " + bestTxt;
     }
   } else {
-    const draw = fin.length > 1 && Math.abs(fin[0].total - fin[1].total) < 0.05;
+    const draw = fin.length > 1 && fin[0].misses === fin[1].misses && Math.abs(fin[0].total - fin[1].total) < 0.05;
     $("rTitle").textContent = !top ? tr("disqualified") : draw ? tr("draw") : tr("res.wins", { p: top.name });
     const duo = $("rDuo"); duo.innerHTML = "";
-    ps.forEach((pl, k) => {
+    ps.forEach(pl => {
       const e = document.createElement("div"); e.className = "who p" + (pl.i + 1) + (pl === top && !draw ? " win" : "");
       e.innerHTML = '<span class="chip"></span><div class="score"></div><div class="muted"></div>';
       e.children[0].textContent = pl.name;
-      e.children[1].textContent = pl.out ? "DNF" : fmt(pl.total);
-      e.children[1].classList.toggle("dq", pl.out);
-      e.children[2].textContent = pl.out ? tr("res.outAt", { i: pl.outInfo.idx + 1, n: pl.outInfo.n }) : missTxt(k);
+      const img = faceImg(pl); if (img) e.insertBefore(img, e.children[1]);
+      scoreBox(e.querySelector(".score"), pl);
+      e.querySelector(".muted").textContent = pl.out ? tr("res.outAt", { i: pl.outInfo.idx + 1, n: pl.outInfo.n }) : "";
       duo.appendChild(e);
     });
     $("rBest").textContent = rules + (top ? " · " + (isBest ? tr("newBest") + " " : "") + bestTxt : "");
@@ -1140,9 +1220,129 @@ function toMenu(msg) {
   game.mode = "menu"; game.task = null;
   setSecs(null); shush();
   $("results").hidden = true; $("menu").hidden = false; $("pls").hidden = true;
+  $("selfie").hidden = true; closeCam();
   setPanel(tr("ready"), ""); setBar(0); $("count").textContent = tr("taskDash"); $("total").textContent = fmt(0);
   menuErr(msg);
   updateMenu();
+}
+
+// ---------- selfie: one photo of the player(s), the faces go on the dots and the results ----------
+// Faces are found with Google's MediaPipe face detector (loaded from the web when the selfie screen opens).
+// P1 = the face on the left of the (mirrored) picture. If faces are missing, the middle / the two halves are used.
+// The photo and faces stay in this page only: never uploaded, never saved.
+const faces = [null, null];   // per player: a small round-able JPEG (data URL), or null
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+let detectorP = null;
+function loadDetector() {
+  if (!detectorP) detectorP = (async () => {
+    const v = await import(MP + "/vision_bundle.mjs");
+    const files = await v.FilesetResolver.forVisionTasks(MP + "/wasm");
+    return v.FaceDetector.createFromOptions(files, { baseOptions: { modelAssetPath: FACE_MODEL }, runningMode: "IMAGE", minDetectionConfidence: 0.45 });
+  })();
+  detectorP.catch(() => { detectorP = null; });   // try again next time
+  return detectorP;
+}
+// face boxes {x, y, w, h} in the picture's pixels
+async function findFaces(canvas) {
+  const timeout = new Promise((_, no) => setTimeout(() => no(new Error("slow")), 15000));
+  const det = await Promise.race([loadDetector(), timeout]);
+  return det.detect(canvas).detections.map(d => ({ x: d.boundingBox.originX, y: d.boundingBox.originY, w: d.boundingBox.width, h: d.boundingBox.height }));
+}
+const selfie = { done: null, stream: null, imgs: [], busy: false };
+function closeCam() {
+  if (selfie.stream) selfie.stream.getTracks().forEach(t => t.stop());
+  selfie.stream = null;
+}
+function selfieMsg(t) { $("selfieMsg").textContent = t; }
+function selfieButtons(stage) {   // "snap": camera live; "pick": photo taken, faces shown
+  $("snap").hidden = stage !== "snap"; $("snap").disabled = false;
+  $("useFaces").hidden = $("retake").hidden = stage !== "pick";
+  $("swapFaces").hidden = stage !== "pick" || game.nPlayers < 2;
+}
+async function openSelfie(onDone) {
+  selfie.done = onDone;
+  game.mode = "selfie";
+  $("menu").hidden = true; $("results").hidden = true; $("selfie").hidden = false;
+  loadDetector().catch(() => {});   // start loading while the players get ready
+  await liveCam();
+}
+async function liveCam() {
+  $("faces").hidden = true; $("cam").hidden = false; $("camShot").hidden = true; $("camVideo").hidden = false; $("camCount").textContent = "";
+  selfieButtons("snap");
+  selfieMsg(tr(game.nPlayers > 1 ? "selfie.msg2" : "selfie.msg1"));
+  if (selfie.stream) return;
+  try {
+    selfie.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    if (game.mode !== "selfie") { closeCam(); return; }
+    $("camVideo").srcObject = selfie.stream;
+    await $("camVideo").play();
+  } catch (e) {
+    closeCam(); selfieMsg(tr("selfie.noCam")); $("snap").hidden = true;
+  }
+}
+async function snap() {
+  if (selfie.busy || !selfie.stream) return;
+  selfie.busy = true; $("snap").disabled = true;
+  for (const n of [3, 2, 1]) { $("camCount").textContent = n; sfx.tick(); await new Promise(r => setTimeout(r, 800)); if (game.mode !== "selfie") { selfie.busy = false; return; } }
+  $("camCount").textContent = "";
+  const v = $("camVideo"), c = $("camShot");
+  c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
+  const ctx = c.getContext("2d");
+  ctx.save(); ctx.translate(c.width, 0); ctx.scale(-1, 1); ctx.drawImage(v, 0, 0, c.width, c.height); ctx.restore();   // mirrored, like the preview
+  sfx.click();
+  c.hidden = false; v.hidden = true;
+  selfieMsg(tr("selfie.finding"));
+  let boxes = [];
+  try { boxes = await findFaces(c); } catch (e) {}
+  selfie.busy = false;
+  if (game.mode !== "selfie") return;
+  const n = game.nPlayers, got = pickFaces(c, boxes, n);
+  selfie.imgs = got.imgs;
+  $("cam").hidden = true;   // just the faces now (the camera comes back with Retake)
+  showFaces();
+  selfieMsg(got.found >= n ? tr(n > 1 ? "selfie.found2" : "selfie.found") : tr("selfie.partial"));
+  selfieButtons("pick");
+}
+// the n biggest faces, left to right; missing ones come from the middle (1 player) or that half of the picture
+function pickFaces(c, boxes, n) {
+  const W = c.width, H = c.height;
+  const big = boxes.slice().sort((a, b) => b.w * b.h - a.w * a.h).slice(0, n).sort((a, b) => a.x - b.x);
+  const fromBox = b => cropFace(c, b.x + b.w / 2, b.y + b.h * 0.42, Math.max(b.w, b.h) * 1.75);
+  const fallback = k => n === 1 ? cropFace(c, W / 2, H * 0.45, Math.min(W, H) * 0.7) : cropFace(c, W * (k ? 0.75 : 0.25), H * 0.45, Math.min(W / 2, H) * 0.85);
+  const imgs = [];
+  if (big.length === n) big.forEach(b => imgs.push(fromBox(b)));
+  else if (n === 2 && big.length === 1) {   // one face found: it goes on its own side, the other side from the picture
+    const side = big[0].x + big[0].w / 2 < W / 2 ? 0 : 1;
+    imgs[side] = fromBox(big[0]); imgs[1 - side] = fallback(1 - side);
+  } else for (let k = 0; k < n; k++) imgs.push(fallback(k));
+  return { imgs, found: big.length };
+}
+function cropFace(c, cx, cy, size) {
+  const out = document.createElement("canvas"); out.width = out.height = 192;
+  const s = Math.min(size, c.width, c.height);
+  const x = clamp(cx - s / 2, 0, c.width - s), y = clamp(cy - s / 2, 0, c.height - s);
+  out.getContext("2d").drawImage(c, x, y, s, s, 0, 0, 192, 192);
+  return out.toDataURL("image/jpeg", 0.85);
+}
+function showFaces() {
+  const box = $("faces"); box.innerHTML = ""; box.hidden = false;
+  selfie.imgs.forEach((src, k) => {
+    const e = document.createElement("div"); e.className = "face p" + (k + 1);
+    e.innerHTML = '<img alt=""><span class="chip"></span>';
+    e.children[0].src = src; e.children[1].textContent = players[k].name;
+    e.children[1].hidden = game.nPlayers < 2;
+    box.appendChild(e);
+  });
+}
+function endSelfie(use) {
+  faces[0] = faces[1] = null;
+  if (use) selfie.imgs.forEach((src, k) => { faces[k] = src; });
+  closeCam(); $("selfie").hidden = true;
+  game.mode = "menu";
+  const done = selfie.done; selfie.done = null;
+  if (done) done();
+  if (game.mode === "menu") toMenu($("menuErr").hidden ? "" : $("menuErr").textContent);   // the game couldn't start: back to the menu
 }
 
 // ---------- panel ----------
@@ -1165,6 +1365,7 @@ function buildPls() {
     const e = document.createElement("span"); e.className = "pl p" + (pl.i + 1);
     e.innerHTML = '<span class="chip"></span><span class="tot"></span><span class="st"></span>';
     e.children[0].textContent = pl.name;
+    if (faces[pl.i]) { const img = document.createElement("img"); img.className = "pface"; img.src = faces[pl.i]; img.alt = ""; e.insertBefore(img, e.children[0]); }
     pl.plEl = e; box.appendChild(e);
   }
   updatePls();
@@ -1175,8 +1376,8 @@ function updatePls() {
   for (const pl of act()) {
     if (!pl.plEl) continue;
     const S = pl.st, run = S && S.done == null && T && game.mode === "play" && game.between <= 0;
-    pl.plEl.children[1].textContent = fmt(pl.total + (run ? T.t + S.fines : 0));
-    const st = pl.plEl.children[2];
+    pl.plEl.querySelector(".tot").textContent = totalText(pl, run ? T.t + S.fines : 0);
+    const st = pl.plEl.querySelector(".st");
     st.textContent = pl.out ? tr("pl.out") : S && S.done === true ? "✓" : S && S.done === false ? "✗" : "";
     st.className = "st" + (pl.out || (S && S.done === false) ? " bad" : S && S.done ? " good" : "");
   }
@@ -1196,13 +1397,14 @@ function updateMenu() {
   for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", b.dataset.mode === game.modeKey);
   $("dq").checked = game.dq;
   $("voice").checked = game.voice;
+  $("selfieOpt").checked = game.selfie;
   $("voiceInfo").hidden = !(game.voice && voiceMissing && !clips[lang]);   // a recording needs no device voice
   $("voiceInfo").textContent = tr("voiceMissing");
   $("modeInfo").textContent = game.dq ? tr("info.dq", { s: MODES[game.modeKey].limit }) : tr("info." + game.modeKey);
   const parts = [];
   for (const k in MODES) {
-    const b = parseFloat(load(bestKey(k, game.dq, true)));
-    if (b) parts.push(tr("bests.item", { mode: tr("mode." + k) + (game.dq ? tr("bests.dq") : ""), t: fmt(b) }));
+    const b = loadBest(bestKey(k, game.dq, true));
+    if (b) parts.push(tr("bests.item", { mode: tr("mode." + k) + (game.dq ? tr("bests.dq") : ""), t: fmtRec(b) }));
   }
   $("bests").textContent = parts.join(" · ");
   const ready = act().every(pl => pl.board.connected);
@@ -1249,6 +1451,16 @@ function drawDisc(d) {
   ui.hands = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "hand p" + (j + 1) }, root));
   ui.lines = [0, 1].map(j => el("line", { x1: 0, y1: 0, x2: 0, y2: 0, class: "tilt-line p" + (j + 1) }, ui.spin));
   ui.dots = [0, 1].map(j => el("circle", { cx: 0, cy: 0, r: DOT_R, class: "tilt-dot p" + (j + 1) }, ui.spin));
+  // with a selfie: the player's face is the dot (a round photo with a ring in the player's colour)
+  const defs = el("defs", {}, root);
+  ui.faces = [0, 1].map(j => {
+    const id = d.svg + "-face" + j;
+    el("circle", { cx: 0, cy: 0, r: FACE_R }, el("clipPath", { id }, defs));
+    const g = el("g", { class: "p" + (j + 1), style: "display:none" }, ui.spin);
+    g.img = el("image", { x: -FACE_R, y: -FACE_R, width: 2 * FACE_R, height: 2 * FACE_R, "clip-path": `url(#${id})`, preserveAspectRatio: "xMidYMid slice" }, g);
+    el("circle", { cx: 0, cy: 0, r: FACE_R, class: "face-ring" }, g);
+    return g;
+  });
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
 }
 // draw one board picture with these players on it
@@ -1264,7 +1476,14 @@ function render(dt, d, plist) {
       const [x, y] = polar(Math.min(p.frac, 1.06) * R_OUT, p.ang), k = Math.min(1, dt * 18);
       d.x[j] += (x - d.x[j]) * k; d.y[j] += (y - d.y[j]) * k;
     }
-    ui.dots[j].style.display = ui.lines[j].style.display = show ? "" : "none";
+    const face = show && faces[j], fg = ui.faces[j];
+    ui.lines[j].style.display = show ? "" : "none";
+    ui.dots[j].style.display = show && !face ? "" : "none";
+    fg.style.display = face ? "" : "none";
+    if (face) {
+      if (fg.src !== face) { fg.img.setAttribute("href", face); fg.src = face; }
+      fg.setAttribute("transform", `translate(${d.x[j].toFixed(1)},${d.y[j].toFixed(1)}) rotate(${(-d.spin).toFixed(1)})`);   // the face stays upright
+    }
     ui.dots[j].setAttribute("cx", d.x[j]); ui.dots[j].setAttribute("cy", d.y[j]);
     ui.lines[j].setAttribute("x2", d.x[j]); ui.lines[j].setAttribute("y2", d.y[j]);
   }
@@ -1367,8 +1586,14 @@ for (const b of document.querySelectorAll("[data-players]")) b.addEventListener(
   game.nPlayers = +b.dataset.players; store("tasksPlayers", String(game.nPlayers)); sfx.click(); updateStatus(); updateMenu();
 });
 $("shared").addEventListener("change", () => { game.shared = $("shared").checked; store("tasksShared", game.shared ? "1" : "0"); sfx.click(); });
-$("start").addEventListener("click", () => startGame(true));
-$("keys").addEventListener("click", () => startGame(false));
+$("start").addEventListener("click", () => { game.needSelfie = game.selfie; startGame(true); });
+$("keys").addEventListener("click", () => { game.needSelfie = game.selfie; startGame(false); });
+$("snap").addEventListener("click", snap);
+$("useFaces").addEventListener("click", () => { sfx.click(); endSelfie(true); });
+$("retake").addEventListener("click", () => { sfx.click(); liveCam(); });
+$("swapFaces").addEventListener("click", () => { sfx.click(); selfie.imgs.reverse(); showFaces(); });
+$("skipSelfie").addEventListener("click", () => { sfx.click(); endSelfie(false); });
+$("selfieOpt").addEventListener("change", () => { game.selfie = $("selfieOpt").checked; store("tasksSelfie", game.selfie ? "1" : "0"); sfx.click(); });
 $("again").addEventListener("click", () => startGame(game.useBoard));
 $("toMenu").addEventListener("click", () => toMenu(""));
 $("menuBtn").addEventListener("click", () => toMenu(""));
