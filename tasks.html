@@ -92,7 +92,8 @@ svg { width: 100%; height: 100%; max-width: 640px; display: block; overflow: vis
 .tilt-line { stroke: var(--pc); stroke-width: 4; stroke-linecap: round; opacity: .55; }
 .tilt-dot { fill: var(--pc); stroke: var(--panel); stroke-width: 4; }
 .tilt-deg { font: 700 34px var(--font-display); fill: var(--fg); text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
-.prog { fill: none; stroke: var(--ok); stroke-width: 7; stroke-linecap: round; }
+.prog { fill: none; stroke: var(--ok); stroke-width: 8; stroke-linecap: round; }
+.prog-track { fill: none; stroke: var(--panel); stroke-width: 13; opacity: .92; }
 .guide { fill: none; stroke: var(--goal); stroke-width: 10; stroke-linecap: round; }
 .guide-head { fill: var(--goal); }
 
@@ -121,7 +122,6 @@ html[lang="he"] .kbd { font: 400 .85rem var(--font-body); }
 .p1 { --who: var(--pc); } .p2 { --who: var(--p2); }
 .chip { font: 700 .9rem/1 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--who); border-radius: 6px; padding: 4px 7px; }
 .tilt-dot.p2 { fill: var(--p2); } .tilt-line.p2 { stroke: var(--p2); }
-.prog.p1 { stroke: var(--pc); } .prog.p2 { stroke: var(--p2); }
 .hand { stroke: var(--who); stroke-width: 9; stroke-linecap: round; }
 /* two players: a card each; green with a big ✓ once that player has done the task, red ✗ when missed */
 .pls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -1485,11 +1485,6 @@ function drawDisc(d) {
   ui.guide = el("g", {}, root);
   ui.guidePath = el("path", { class: "guide" }, ui.guide);
   ui.guideHead = el("path", { class: "guide-head" }, ui.guide);
-  ui.progs = [0, 1].map(k => {   // hold rings: one per player on this picture
-    const r = R_OUT + 17 + k * 13, c = el("circle", { cx: 0, cy: 0, r, class: "prog", transform: "rotate(-90)" }, root);
-    c.len = 2 * Math.PI * r; c.setAttribute("stroke-dasharray", c.len);
-    return c;
-  });
   ui.spin = el("g", {}, root);   // everything on the board; turns with the board during a turn task (one player per picture)
   el("text", { x: 0, y: -230, class: "front" }, ui.spin).textContent = tr("front");
   ui.wedges = []; ui.labels = [];
@@ -1513,6 +1508,13 @@ function drawDisc(d) {
     const g = el("g", { class: "p" + (j + 1), style: "display:none" }, ui.spin);
     g.img = el("image", { x: -FACE_R, y: -FACE_R, width: 2 * FACE_R, height: 2 * FACE_R, "clip-path": `url(#${id})`, preserveAspectRatio: "xMidYMid slice" }, g);
     el("circle", { cx: 0, cy: 0, r: FACE_R, class: "face-ring" }, g);
+    return g;
+  });
+  // hold rings, one per player: a light track with the green ring growing on it (so it shows on green and yellow slices too)
+  ui.progs = [0, 1].map(() => {
+    const g = el("g", { style: "display:none" }, ui.spin);
+    g.track = el("circle", { cx: 0, cy: 0, r: 0, class: "prog-track" }, g);
+    g.arc = el("circle", { cx: 0, cy: 0, r: 0, class: "prog" }, g);
     return g;
   });
   ui.deg = el("text", { x: 0, y: 0, class: "tilt-deg" }, root);
@@ -1544,6 +1546,20 @@ function render(dt, d, plist) {
     const doneNow = show && two && game.mode === "play" && pl.st && pl.st.done === true;
     ui.dots[j].classList.toggle("done", !!doneNow);
     fg.classList.toggle("done", !!doneNow);
+    // hold ring round the player's own circle: grows while they are in the right place
+    // (1 player: full once done, until the next task; 2 players: the circle itself is green once done)
+    let prog = 0;
+    if (show && game.mode === "play" && T && pl.st) prog = pl.st.done === true ? (two ? 0 : 1) : pl.st.done === false ? 0 : pl.st.hold / holdFor(T);
+    const ring = ui.progs[j], r = (face ? FACE_R : DOT_R) + 11;
+    if (ring._r !== r) {
+      ring._r = r; ring.len = 2 * Math.PI * r;
+      ring.track.setAttribute("r", r); ring.arc.setAttribute("r", r); ring.arc.setAttribute("stroke-dasharray", ring.len);
+    }
+    ring.style.display = prog > 0 ? "" : "none";
+    if (prog > 0) {
+      ring.arc.setAttribute("stroke-dashoffset", ring.len * (1 - clamp(prog, 0, 1)));
+      ring.setAttribute("transform", `translate(${d.x[j].toFixed(1)},${d.y[j].toFixed(1)}) rotate(${(-90 - d.spin).toFixed(1)})`);   // starts at the top
+    }
   }
   // the target lights green when everyone still working on it is inside
   const open = playing ? plist.filter(pl => pl.st && pl.st.done == null) : [];
@@ -1575,15 +1591,6 @@ function render(dt, d, plist) {
   ui.hub.classList.toggle("target", hubT && !allIn);
   ui.hub.classList.toggle("inside", hubT && allIn);
   ui.rim.classList.toggle("hit", plist.some(pl => pl.rimFlash > 0));
-  // hold rings (full once that player has done the task, until the next task)
-  for (let k = 0; k < 2; k++) {
-    const pl = plist[k], ring = ui.progs[k];
-    let prog = 0;
-    if (pl && game.mode === "play" && T && pl.st) prog = pl.st.done === true ? 1 : pl.st.done === false ? 0 : pl.st.hold / holdFor(T);
-    ring.setAttribute("stroke-dashoffset", ring.len * (1 - clamp(prog, 0, 1)));
-    ring.style.display = prog > 0 ? "" : "none";
-    ring.setAttribute("class", "prog" + (two && pl ? " p" + (pl.i + 1) : ""));
-  }
   // turn task: with one player on the picture it turns with the board; a yellow arrow shows where FRONT has to go
   const turning = playing && T.type === "turn", solo = plist.length === 1 ? plist[0] : null;
   const turned = pl => pl.st && pl.st.yaw0 != null && pl.pose && pl.pose.yaw != null ? pl.pose.yaw - pl.st.yaw0 : null;
